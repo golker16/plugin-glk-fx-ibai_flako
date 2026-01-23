@@ -199,9 +199,6 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
 
 }} // namespace plugin::ui
 
-//==============================================================================
-// TODO: makeLayout() vive en PluginProcessor-2.cpp
-
 namespace
 {
 //------------------------------------------------------------------------------
@@ -347,133 +344,6 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// Animated header from sprite sheet / single frame (assets/header.png)
-class AnimatedHeader final : public juce::Component,
-                             private juce::Timer
-{
-public:
-    void setSpriteSheet (juce::Image sheetImage, int totalFrames, int fps, int columns = 0, int rows = 0)
-    {
-        sheet = sheetImage;
-        numFrames  = juce::jmax (1, totalFrames);
-        frameIndex = 0;
-
-        frameWf = 0.0f;
-        frameHf = 0.0f;
-        frameAspect = 1.0f;
-
-        if (! sheet.isValid() || sheet.getWidth() <= 0 || sheet.getHeight() <= 0)
-        {
-            stopTimer();
-            repaint();
-            return;
-        }
-
-        cols = (columns > 0 ? columns : numFrames);
-        cols = juce::jmax (1, cols);
-
-        if (rows > 0)
-            rowsCount = rows;
-        else
-            rowsCount = (numFrames + cols - 1) / cols;
-
-        rowsCount = juce::jmax (1, rowsCount);
-
-        frameWf = (float) sheet.getWidth()  / (float) cols;
-        frameHf = (float) sheet.getHeight() / (float) rowsCount;
-
-        frameWf = juce::jmax (1.0f, frameWf);
-        frameHf = juce::jmax (1.0f, frameHf);
-
-        frameAspect = frameWf / frameHf;
-
-        if (numFrames > 1)
-            startTimerHz (juce::jmax (1, fps));
-        else
-            stopTimer();
-
-        repaint();
-    }
-
-    void stop() { stopTimer(); }
-    float getFrameAspect() const noexcept { return frameAspect; }
-
-    void paint (juce::Graphics& g) override
-    {
-        if (! sheet.isValid() || numFrames <= 0 || frameWf <= 0.0f || frameHf <= 0.0f || cols <= 0 || rowsCount <= 0)
-            return;
-
-        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-
-        const int col = frameIndex % cols;
-        const int row = frameIndex / cols;
-        if (row >= rowsCount)
-            return;
-
-        const float sx = (float) col * frameWf;
-        const float sy = (float) row * frameHf;
-
-        auto b = getLocalBounds().toFloat();
-        const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
-
-        float dw = b.getWidth();
-        float dh = dw / ar;
-
-        if (dh > b.getHeight())
-        {
-            dh = b.getHeight();
-            dw = dh * ar;
-        }
-
-        const float dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
-        const float dy = b.getY() + (b.getHeight() - dh) * 0.5f;
-
-        const float bleed = juce::jmin (bleedFixPx, 0.25f * juce::jmin (frameWf, frameHf));
-        const float sw    = juce::jmax (1.0f, frameWf - 2.0f * bleed);
-        const float sh    = juce::jmax (1.0f, frameHf - 2.0f * bleed);
-
-        const int dxI = juce::roundToInt (dx);
-        const int dyI = juce::roundToInt (dy);
-        const int dwI = juce::jmax (1, juce::roundToInt (dw));
-        const int dhI = juce::jmax (1, juce::roundToInt (dh));
-
-        const int sxI = juce::roundToInt (sx + bleed);
-        const int syI = juce::roundToInt (sy + bleed);
-        const int swI = juce::jmax (1, juce::roundToInt (sw));
-        const int shI = juce::jmax (1, juce::roundToInt (sh));
-
-        g.drawImage (sheet,
-                     dxI, dyI, dwI, dhI,
-                     sxI, syI, swI, shI,
-                     false);
-    }
-
-private:
-    void timerCallback() override
-    {
-        if (! sheet.isValid() || numFrames <= 1)
-            return;
-
-        frameIndex = (frameIndex + 1) % numFrames;
-        repaint();
-    }
-
-    juce::Image sheet;
-
-    int numFrames  = 1;
-    int frameIndex = 0;
-
-    int cols      = 1;
-    int rowsCount = 1;
-
-    float frameWf      = 0.0f;
-    float frameHf      = 0.0f;
-    float frameAspect  = 1.0f;
-
-    float bleedFixPx   = 0.5f;
-};
-
-//------------------------------------------------------------------------------
 // SpriteSlicer: muestra 1 frame del sheet según value01 (0..1)
 class SpriteSlicer final : public juce::Component
 {
@@ -518,8 +388,7 @@ public:
 
     float getFrameAspect() const noexcept { return frameAspect; }
 
-    // ==============================
-    // ✅ A.1) NUEVO: zoom + anclaje
+    // ✅ zoom + anclaje
     void setZoom (float z) noexcept
     {
         zoom = juce::jmax (0.1f, z);
@@ -531,7 +400,6 @@ public:
         alignTopLeft = shouldAlign;
         repaint();
     }
-    // ==============================
 
     void paint (juce::Graphics& g) override
     {
@@ -551,8 +419,6 @@ public:
         auto b = getLocalBounds().toFloat();
         const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
 
-        // ==============================
-        // ✅ A.2) REEMPLAZO: zoom + anclaje
         float dw = b.getWidth();
         float dh = dw / ar;
 
@@ -562,11 +428,10 @@ public:
             dw = dh * ar;
         }
 
-        // ✅ ZOOM: 300% más grande => 4.0x
+        // ✅ zoom (se recorta dentro del componente)
         dw *= zoom;
         dh *= zoom;
 
-        // ✅ Posición: o centrado (como antes) o pegado arriba-izquierda
         float dx = 0.0f;
         float dy = 0.0f;
 
@@ -580,7 +445,6 @@ public:
             dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
             dy = b.getY() + (b.getHeight() - dh) * 0.5f;
         }
-        // ==============================
 
         const float bleed = juce::jmin (bleedFixPx, 0.25f * juce::jmin (frameWf, frameHf));
         const float sw    = juce::jmax (1.0f, frameWf - 2.0f * bleed);
@@ -619,21 +483,12 @@ private:
 
     float bleedFixPx  = 0.5f;
 
-    // ==============================
-    // ✅ A.1) NUEVO: miembros
-    float zoom = 1.0f;          // 1.0 = normal, 4.0 = 300% más grande (4x)
-    bool  alignTopLeft = false; // true = pegar al borde superior-izquierdo
-    // ==============================
+    float zoom = 1.0f;
+    bool  alignTopLeft = false;
 };
 
 //------------------------------------------------------------------------------
-// ✅ IMPLEMENTACIÓN PEDIDA:
-// - 2 knobs (GRASA + MIX)
-// - Botones cambian preset
-// - SOLO 1 sheet visible (GRASA)
-// - El sheet SIEMPRE es ibai.png
-// - El sheet hace "snap" a extremos (0 / 1) cuando GRASA está cerca del borde
-// - Por defecto focus en knob GRASA
+// Minimal editor (SIN HEADER)
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -654,7 +509,7 @@ public:
 
         setLookAndFeel (&knobLNF);
 
-        // --- GRASA (control del efecto/preset, bipolar)
+        // --- GRASA
         grasaKnob.slider.setLookAndFeel (&knobLNF);
         grasaKnob.slider.getProperties().set ("bipolar", true);
         grasaKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
@@ -665,7 +520,7 @@ public:
         grasaKnob.label.setLookAndFeel (&knobLNF);
         grasaKnob.slider.setDoubleClickReturnValue (true, 0.5);
 
-        // --- MIX (dry/wet, NO bipolar)
+        // --- MIX
         mixKnob.slider.setLookAndFeel (&knobLNF);
         mixKnob.slider.getProperties().remove ("bipolar");
         mixKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
@@ -674,26 +529,13 @@ public:
         mixKnob.label.setLookAndFeel (&knobLNF);
         mixKnob.slider.setDoubleClickReturnValue (true, 1.0);
 
-        addAndMakeVisible (header);
-
         // ✅ SOLO 1 sheet (GRASA)
         addAndMakeVisible (grasaSprite);
 
         addAndMakeVisible (grasaKnob);
         addAndMakeVisible (mixKnob);
 
-        // ✅ Focus por defecto en GRASA
-        grasaKnob.slider.grabKeyboardFocus();
-
-       #if PLUGIN_HAS_ASSETS
-        {
-            juce::Image img;
-            if (plugin::ui::loadImageFromBinaryDataByFilename ("header.png", img))
-                header.setSpriteSheet (img, 1, 1, 1, 1);
-        }
-       #endif
-
-        // --- Botones preset
+        // Botones preset
         vaqueroBtn.setButtonText ("Vaquero");
         magoBtn.setButtonText ("Mago");
 
@@ -709,7 +551,6 @@ public:
         // Pointers a params
         preampParam = processor.apvts.getParameter ("preamp");
         pGrasaAtom  = processor.apvts.getRawParameterValue ("grasa");
-        // ✅ pMixAtom ELIMINADO (no hay sheet de MIX)
 
         vaqueroBtn.onClick = [this]
         {
@@ -726,28 +567,29 @@ public:
         grasaAtt = std::make_unique<SliderAttachment> (processor.apvts, "grasa", grasaKnob.slider);
         mixAtt   = std::make_unique<SliderAttachment> (processor.apvts, "mix",   mixKnob.slider);
 
-        // ✅ Siempre cargar SOLO ibai.png (no depende del preset)
+        // ✅ Siempre cargar SOLO ibai.png
         loadSheetsForPreset (0);
 
-        // ==============================
-        // ✅ A.3) Zoom 4x + anclaje top-left
-        grasaSprite.setZoom (4.0f);          // 300% más grande => 4x
-        grasaSprite.setAlignTopLeft (true);  // empieza pegado al borde del componente
-        // ==============================
+        // ✅ Mantener tu idea: zoom y “cuerpo pegado”
+        // (ahora NO destruye el layout porque el área del sprite es fija)
+        grasaSprite.setZoom (4.0f);
+        grasaSprite.setAlignTopLeft (true);
+
+        // Focus por defecto en GRASA
+        grasaKnob.slider.grabKeyboardFocus();
 
         syncButtonsFromParam();
         syncSheetsFromParams();
 
         startTimerHz (30);
 
-        // ✅ F) recomendado
-        setSize (520, 820);
+        // ✅ Tamaño COMPACTO (ya no 820)
+        setSize (520, 480);
     }
 
     ~MinimalEditor() override
     {
         stopTimer();
-        header.stop();
 
         if (previousDefaultLnf != nullptr)
             juce::LookAndFeel::setDefaultLookAndFeel (previousDefaultLnf);
@@ -767,71 +609,39 @@ public:
 
     void resized() override
     {
-        // ✅ B.1) sin márgenes globales
-        auto area = getLocalBounds(); // ✅ sin márgenes, para que el sheet pueda tocar borde
+        // Layout refinado: sprite arriba, knobs centro, botones abajo
+        auto area = getLocalBounds();
 
-        // ==============================
-        // ✅ C) Header 100% más grande (doble)
-        int headerH = 112;
-        const float har = header.getFrameAspect();
-        if (har > 0.01f)
-        {
-            headerH = juce::roundToInt ((float) area.getWidth() / har);
-            headerH = juce::jlimit (80, 160, headerH);
-        }
-
-        header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
-
-        // (opcional) gap bajo header
-        area.removeFromTop (0);
-        // ==============================
-
-        // ==============================
-        // ✅ E) Reemplazo COMPLETO del bloque sprite+knobs por el robusto
-
-        // ✅ Botones (constante)
-        const int btnH = 34;
-
-        // ✅ Knobs: +50% vs antes
-        const int minKnobArea = 240;          // antes ~170, ahora queremos knobs más grandes
-        const int reserved = btnH + 10 + minKnobArea;
-
-        // ✅ Sheet (GRASA) - queremos 300% más grande => 4x altura "deseada"
-        int desiredSpriteH = juce::jmin (area.getWidth(), 200) * 4;
-
-        // limita por lo disponible, sin comerse knobs+botones
-        int spriteH = juce::jlimit (80, desiredSpriteH,
-                                    juce::jmax (80, area.getHeight() - reserved));
-
-        // ✅ B.2) full bleed (toca bordes) - SIN .reduced(6,0)
+        // 1) Sprite arriba (FULL WIDTH, altura fija para que no “rompa” todo)
+        const int spriteH = 220; // <- AJUSTA si lo quieres más/menos alto
         grasaSprite.setBounds (area.removeFromTop (spriteH));
-        area.removeFromTop (10);
 
-        // ✅ Zona knobs robusta (evita negativos)
-        auto knobRow = area.removeFromTop (juce::jmax (0, area.getHeight() - (btnH + 10)));
+        // 2) Controles con padding (para que NO toquen bordes)
+        area = area.reduced (16, 12);
 
-        // Para que los knobs NO toquen borde (solo el sheet toca borde), metemos padding aquí:
-        knobRow = knobRow.reduced (16, 0);
+        // separador
+        area.removeFromTop (12);
 
-        auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
-        auto right = knobRow.reduced (6, 0);
+        // 3) Botones abajo (altura fija)
+        const int btnH = 34;
+        auto btnRow = area.removeFromBottom (btnH);
 
-        // ✅ D.1) Knobs 50% más grandes (slot)
-        const int knobH = juce::jmin (left.getHeight(), 240);
-        grasaKnob.setBounds (left.removeFromTop (knobH));
-        mixKnob.setBounds   (right.removeFromTop (knobH));
-
-        area.removeFromTop (10);
-
-        // ✅ Botones
-        auto btnRow = area.removeFromTop (btnH).reduced (16, 0);
         auto bL = btnRow.removeFromLeft (btnRow.getWidth() / 2).reduced (4, 0);
         auto bR = btnRow.reduced (4, 0);
-
         vaqueroBtn.setBounds (bL);
         magoBtn.setBounds (bR);
 
-        // ==============================
+        // gap entre knobs y botones
+        area.removeFromBottom (12);
+
+        // 4) Knobs (altura fija razonable; no gigantes)
+        auto knobRow = area;
+        auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
+        auto right = knobRow.reduced (6, 0);
+
+        const int knobH = 170; // <- tamaño “grande pero no monstruo”
+        grasaKnob.setBounds (left.removeFromTop (knobH));
+        mixKnob.setBounds   (right.removeFromTop (knobH));
     }
 
 private:
@@ -839,14 +649,10 @@ private:
 
     void timerCallback() override
     {
-        // ✅ Botones siguen al parámetro
         syncButtonsFromParam();
-
-        // ✅ NO recargar sheet al cambiar preset (botones solo cambian preset)
         syncSheetsFromParams();
     }
 
-    // --- preset selector
     int getPreampIndex() const
     {
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
@@ -855,18 +661,16 @@ private:
         if (preampParam == nullptr)
             return 0;
 
-        // fallback
         const float v = preampParam->getValue();
         return juce::jlimit (0, 1, (int) std::lround (v));
     }
 
-    // ✅ FIX PEDIDO (no usa AudioParameterChoice::getNumSteps privado)
     void setPreampIndex (int idx)
     {
         if (preampParam == nullptr)
             return;
 
-        const int steps  = preampParam->getNumSteps();  // >= 1
+        const int steps  = preampParam->getNumSteps();
         const int maxIdx = juce::jmax (1, steps - 1);
 
         idx = juce::jlimit (0, maxIdx, idx);
@@ -892,7 +696,6 @@ private:
             magoBtn.setToggleState (wantMago, juce::dontSendNotification);
     }
 
-    // --- Sheets
     static int inferVerticalFrames (const juce::Image& img) noexcept
     {
         const int w = img.getWidth();
@@ -903,7 +706,6 @@ private:
         return 1;
     }
 
-    // ✅ SIEMPRE ibai.png, no depende del preset
     void loadSheetsForPreset (int /*presetIdx*/)
     {
        #if PLUGIN_HAS_ASSETS
@@ -916,12 +718,11 @@ private:
        #endif
     }
 
-    // ✅ Solo grasaSprite + snap a extremos
     void syncSheetsFromParams()
     {
         if (pGrasaAtom != nullptr)
         {
-            float v = pGrasaAtom->load(); // 0..1
+            float v = pGrasaAtom->load();
 
             // snap a extremos
             if (v <= 0.03f) v = 0.0f;
@@ -939,23 +740,17 @@ private:
     plugin::ui::GlobalFontLookAndFeel globalFontLnf;
     juce::LookAndFeel* previousDefaultLnf = nullptr;
 
-    AnimatedHeader header;
-
-    // ✅ SOLO 1 sheet
+    // ✅ SIN HEADER
     SpriteSlicer grasaSprite;
 
-    // Knobs
     plugin::ui::LabeledKnob grasaKnob;
     plugin::ui::LabeledKnob mixKnob;
 
-    // Buttons
     juce::TextButton vaqueroBtn;
     juce::TextButton magoBtn;
 
-    // Params
     juce::RangedAudioParameter* preampParam = nullptr;
     const std::atomic<float>* pGrasaAtom = nullptr;
-    // ✅ pMixAtom eliminado
 
     std::unique_ptr<SliderAttachment> grasaAtt;
     std::unique_ptr<SliderAttachment> mixAtt;
@@ -971,5 +766,4 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
-
 
