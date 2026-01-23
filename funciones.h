@@ -425,8 +425,6 @@ private:
 
             inline float process (float x, int ch) noexcept
             {
-                // DF1:
-                // y = b0 x + b1 x1 + b2 x2 - a1 y1 - a2 y2
                 const float y = (b0 * x) + (b1 * x1[ch]) + (b2 * x2[ch])
                               - (a1 * y1[ch]) - (a2 * y2[ch]);
 
@@ -445,14 +443,11 @@ private:
         {
             fs = (sampleRate > 1000.0 ? sampleRate : 48000.0);
 
-            // Coef base ITU a 48k (lo que pediste)
-            // Stage 1 (shelf)
             const Coeff shelf48 {
                 1.53512485958697, -2.69169618940638, 1.19839281085285,
                -1.69065929318241,  0.73248077421585
             };
 
-            // Stage 2 (HP)
             const Coeff hp48 {
                 1.0, -2.0, 1.0,
                -1.99004745483398, 0.99007225036621
@@ -486,7 +481,6 @@ private:
 
         static inline std::array<std::complex<double>, 2> quadRoots (double A, double B, double C)
         {
-            // A z^2 + B z + C = 0
             const std::complex<double> disc = std::sqrt (std::complex<double> (B*B - 4.0*A*C, 0.0));
             const std::complex<double> twoA = 2.0 * A;
             return { (-B + disc) / twoA, (-B - disc) / twoA };
@@ -494,7 +488,6 @@ private:
 
         static inline std::complex<double> evalH (const Coeff& c, double w)
         {
-            // z = e^{jw}, z^{-1} = e^{-jw}
             const std::complex<double> zinv = std::exp (std::complex<double> (0.0, -w));
             const std::complex<double> zinv2 = zinv * zinv;
 
@@ -506,14 +499,12 @@ private:
 
         static inline std::complex<double> invBilinear (std::complex<double> z, double fs)
         {
-            // s = 2fs * (z - 1)/(z + 1)
             const std::complex<double> one (1.0, 0.0);
             return (2.0 * fs) * (z - one) / (z + one);
         }
 
         static inline std::complex<double> fwdBilinear (std::complex<double> s, double fs)
         {
-            // z = (1 + s/(2fs)) / (1 - s/(2fs))
             const std::complex<double> one (1.0, 0.0);
             const std::complex<double> k = s / (2.0 * fs);
             return (one + k) / (one - k);
@@ -521,30 +512,25 @@ private:
 
         static inline void mapFrom48kToFs (const Coeff& c48, double fsNew, Coeff& out)
         {
-            // 1) zeros/poles digitales @48k
             const auto zZeros48 = quadRoots (c48.b0, c48.b1, c48.b2);
             const auto zPoles48 = quadRoots (1.0,    c48.a1, c48.a2);
 
-            // 2) map to analog s via inverse bilinear (fs0)
             const std::complex<double> sZ0 = invBilinear (zZeros48[0], fs0);
             const std::complex<double> sZ1 = invBilinear (zZeros48[1], fs0);
             const std::complex<double> sP0 = invBilinear (zPoles48[0], fs0);
             const std::complex<double> sP1 = invBilinear (zPoles48[1], fs0);
 
-            // 3) map back to digital z via bilinear (fsNew)
             const std::complex<double> zZ0 = fwdBilinear (sZ0, fsNew);
             const std::complex<double> zZ1 = fwdBilinear (sZ1, fsNew);
             const std::complex<double> zP0 = fwdBilinear (sP0, fsNew);
             const std::complex<double> zP1 = fwdBilinear (sP1, fsNew);
 
-            // 4) construir denom real: 1 + a1 z^-1 + a2 z^-2
             const std::complex<double> sumP = zP0 + zP1;
             const std::complex<double> prodP = zP0 * zP1;
 
             out.a1 = -(sumP.real());
             out.a2 =  (prodP.real());
 
-            // 5) construir num (sin ganancia aún)
             const std::complex<double> sumZ = zZ0 + zZ1;
             const std::complex<double> prodZ = zZ0 * zZ1;
 
@@ -552,12 +538,10 @@ private:
             out.b1 = -(sumZ.real());
             out.b2 =  (prodZ.real());
 
-            // 6) ajustar ganancia para match con la respuesta original (referencia)
-            // usamos 1kHz, pero si SR es muy baja, bajamos la referencia.
             double fRef = 1000.0;
             const double nyqNew = 0.5 * fsNew;
             if (fRef > 0.35 * nyqNew)
-                fRef = 0.25 * fsNew; // bien debajo de Nyquist
+                fRef = 0.25 * fsNew;
 
             const double w0 = 2.0 * juce::MathConstants<double>::pi * (fRef / fs0);
             const double w1 = 2.0 * juce::MathConstants<double>::pi * (fRef / fsNew);
@@ -577,7 +561,6 @@ private:
         Biquad2ch hp;
     };
 
-    //==============================================================================
     double sr = 48000.0;
 
     float minGain = juce::Decibels::decibelsToGain (-36.0f);
@@ -598,18 +581,13 @@ private:
     KWeightingFilter outK;
 };
 
-
 //==============================================================================
 // UI helpers
 namespace ui
 {
 
 //------------------------------------------------------------------------------
-// ✅ Declaración: esta función está implementada en tu PluginProcessor-1.cpp
-// (o donde la hayas definido) y devuelve la fuente embebida desde BinaryData.
-//
-// Importante: la declaramos aquí para que GlobalFontLookAndFeel use EXACTAMENTE
-// la misma fuente que ya te funciona en los knobs.
+// ✅ Declaración: implementada en PluginProcessor-1.cpp
 juce::Typeface::Ptr getEmbeddedPluginTypeface();
 
 //==============================================================================
@@ -618,10 +596,8 @@ struct GlobalFontLookAndFeel : juce::LookAndFeel_V4
 {
     GlobalFontLookAndFeel()
     {
-        // ✅ 1) Intenta usar la MISMA fuente embebida "oficial"
         customTypeface = getEmbeddedPluginTypeface();
 
-        // ✅ 2) Fallback robusto: tu loader por macros + scan
         if (customTypeface == nullptr)
             customTypeface = loadTypefaceFromAssets();
     }
@@ -654,7 +630,6 @@ private:
         return out;
     }
 
-    // ✅ Reemplazado por tu versión robusta + fallback scan
     static juce::Typeface::Ptr loadTypefaceFromAssets()
     {
        #if PLUGIN_HAS_ASSETS && PLUGIN_HAS_FONT
@@ -662,10 +637,8 @@ private:
         if (fontFile.isEmpty())
             return {};
 
-        // Ej: "mi_fuente.ttf"
-        const auto sanitizedFull = sanitizeResourceName (fontFile); // "mi_fuente_ttf"
+        const auto sanitizedFull = sanitizeResourceName (fontFile);
 
-        // También probamos sin extensión + con sufijos típicos
         juce::String baseNoExt = fontFile.upToLastOccurrenceOf (".", false, false);
         if (baseNoExt.isEmpty())
             baseNoExt = fontFile;
@@ -674,18 +647,15 @@ private:
 
         juce::StringArray candidates;
 
-        // Candidatos más comunes (JUCE/CMake suelen generar algo tipo mi_fuente_ttf)
         candidates.add (sanitizedFull);
         candidates.add ("_" + sanitizedFull);
         candidates.add ("f_" + sanitizedFull);
 
-        // Si PLUGIN_PRIMARY_FONT_FILENAME vino sin extensión, probamos sufijos
         candidates.add (sanitizedNoExt + "_ttf");
         candidates.add (sanitizedNoExt + "_otf");
         candidates.add ("_" + sanitizedNoExt + "_ttf");
         candidates.add ("_" + sanitizedNoExt + "_otf");
 
-        // Variantes lower
         candidates.add (sanitizedFull.toLowerCase());
         candidates.add ("_" + sanitizedFull.toLowerCase());
         candidates.add ("f_" + sanitizedFull.toLowerCase());
@@ -702,8 +672,6 @@ private:
             }
         }
 
-        // Fallback: escanea TODOS los recursos y agarra el primero que parezca la fuente
-        // (esto ayuda cuando el nombre real en BinaryData no coincide con tus macros)
         for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
         {
             const juce::String resName (BinaryData::namedResourceList[i]);
@@ -729,7 +697,6 @@ private:
 
     juce::Typeface::Ptr customTypeface;
 };
-
 
 struct SimpleKnobLookAndFeel : juce::LookAndFeel_V4
 {
@@ -765,22 +732,20 @@ struct SimpleKnobLookAndFeel : juce::LookAndFeel_V4
 
         g.setColour (valueColour);
         g.strokePath (valueArc, juce::PathStrokeType (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        // ✅ Eliminado: marcador/punto (fillEllipse) para que quede solo rueda + llenado
     }
 };
 
-// ✅ LabeledKnob: permite PNG encima del knob sin romper lo actual
+// ✅ LabeledKnob: FORZAR texto arriba del knob (sin depender de PNG label)
 struct LabeledKnob : juce::Component
 {
     juce::Label  label;
     juce::Slider slider;
 
-    // imagen opcional como "label" encima del knob
+    // imagen opcional (compat), pero deshabilitada visualmente
     juce::Image labelImage;
     juce::ImageComponent imageComp;
 
-    // ✅ Dejar defaults como estaban (para no reescalar raro el PNG)
+    // ✅ mantenemos slots por compat
     int pngTopH  = 16;
     int textTopH = 14;
 
@@ -790,7 +755,6 @@ struct LabeledKnob : juce::Component
         label.setJustificationType (juce::Justification::centred);
         label.setInterceptsMouseClicks (false, false);
 
-        // fallback label más pequeño si no hay PNG
         label.setFont (juce::Font (juce::FontOptions (9.0f)));
 
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -798,10 +762,13 @@ struct LabeledKnob : juce::Component
         slider.setMouseDragSensitivity (140);
 
         imageComp.setInterceptsMouseClicks (false, false);
-        imageComp.setVisible (false); // por defecto NO hay PNG
+
+        // ✅ Forzar siempre texto visible, PNG apagado
+        imageComp.setVisible (false);
+        label.setVisible (true);
 
         addAndMakeVisible (label);
-        addAndMakeVisible (imageComp);
+        addAndMakeVisible (imageComp); // queda por compat, pero invisible
         addAndMakeVisible (slider);
     }
 
@@ -813,44 +780,28 @@ struct LabeledKnob : juce::Component
         repaint();
     }
 
+    // ✅ Mantener API para no romper callers, pero NO ocultar texto
     void setLabelImage (juce::Image img)
     {
         labelImage = img;
-        const bool hasImg = labelImage.isValid();
 
-        imageComp.setVisible (hasImg);
-        label.setVisible (!hasImg);
+        // Forzado por requerimiento:
+        imageComp.setVisible (false); // deshabilitado
+        label.setVisible (true);      // siempre visible
 
-        if (hasImg)
-        {
-            imageComp.setImage (labelImage);
-            imageComp.setImagePlacement (juce::RectanglePlacement::centred
-                                       | juce::RectanglePlacement::onlyReduceInSize);
-        }
-        else
-        {
-            imageComp.setImage (juce::Image());
-        }
-
+        imageComp.setImage (juce::Image()); // no usar PNG
         resized();
         repaint();
     }
 
-    // ✅ Reemplazado por el resized() que pediste (baseline + 0.75 real, gap 1px, PNG sin reduced)
+    // ✅ resized() sin lógica hasImg: siempre usa textTopH y label
     void resized() override
     {
         auto r = getLocalBounds();
 
-        const bool hasImg = imageComp.isVisible();
-        const int topH = hasImg ? pngTopH : textTopH;
-
-        // 1) Slot superior (PNG o texto)
-        auto top = r.removeFromTop (topH);
-
-        if (hasImg)
-            imageComp.setBounds (top);              // <-- NO lo reduzco
-        else
-            label.setBounds (top);
+        // 1) Slot superior (SIEMPRE texto)
+        auto top = r.removeFromTop (textTopH);
+        label.setBounds (top);
 
         // 2) Gap mínimo (PEGADO al knob)
         r.removeFromTop (1);
@@ -868,6 +819,9 @@ struct LabeledKnob : juce::Component
                                                            knobBase.getY() + side / 2));
 
         slider.setBounds (knobBounds);
+
+        // Por compat: aseguramos que el imageComp nunca tape el label
+        imageComp.setBounds (juce::Rectangle<int>());
     }
 };
 
