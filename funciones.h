@@ -38,11 +38,11 @@ namespace plugin
 // (A) ✅ Knobs: estructura para pasar controles a los presets
 struct Knobs
 {
-    // ✅ ÚNICO control expuesto a presets (bipolar alrededor de 0.5)
+    // GRASA (0..1): control del preset (bipolar alrededor de 0.5)
     // - 0.5  = neutro
     // - <0.5 = "lado izquierdo"
     // - >0.5 = "lado derecho"
-    float mix01 = 0.5f;
+    float grasa01 = 0.5f;
 };
 
 //==============================================================================
