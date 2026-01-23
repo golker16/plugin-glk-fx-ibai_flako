@@ -1,4 +1,5 @@
-#include "PluginProcessor.h"
+#include <JuceHeader.h>
+#include "funciones.h" // declaración de Saturador1AudioProcessor
 
 Saturador1AudioProcessor::Saturador1AudioProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -95,3 +96,4 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new Saturador1AudioProcessor();
 }
+
