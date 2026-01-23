@@ -518,6 +518,21 @@ public:
 
     float getFrameAspect() const noexcept { return frameAspect; }
 
+    // ==============================
+    // ✅ A.1) NUEVO: zoom + anclaje
+    void setZoom (float z) noexcept
+    {
+        zoom = juce::jmax (0.1f, z);
+        repaint();
+    }
+
+    void setAlignTopLeft (bool shouldAlign) noexcept
+    {
+        alignTopLeft = shouldAlign;
+        repaint();
+    }
+    // ==============================
+
     void paint (juce::Graphics& g) override
     {
         if (! sheet.isValid() || numFrames <= 0 || frameWf <= 0.0f || frameHf <= 0.0f || cols <= 0 || rowsCount <= 0)
@@ -536,6 +551,8 @@ public:
         auto b = getLocalBounds().toFloat();
         const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
 
+        // ==============================
+        // ✅ A.2) REEMPLAZO: zoom + anclaje
         float dw = b.getWidth();
         float dh = dw / ar;
 
@@ -545,8 +562,25 @@ public:
             dw = dh * ar;
         }
 
-        const float dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
-        const float dy = b.getY() + (b.getHeight() - dh) * 0.5f;
+        // ✅ ZOOM: 300% más grande => 4.0x
+        dw *= zoom;
+        dh *= zoom;
+
+        // ✅ Posición: o centrado (como antes) o pegado arriba-izquierda
+        float dx = 0.0f;
+        float dy = 0.0f;
+
+        if (alignTopLeft)
+        {
+            dx = b.getX();
+            dy = b.getY();
+        }
+        else
+        {
+            dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
+            dy = b.getY() + (b.getHeight() - dh) * 0.5f;
+        }
+        // ==============================
 
         const float bleed = juce::jmin (bleedFixPx, 0.25f * juce::jmin (frameWf, frameHf));
         const float sw    = juce::jmax (1.0f, frameWf - 2.0f * bleed);
@@ -584,6 +618,12 @@ private:
     float frameAspect = 1.0f;
 
     float bleedFixPx  = 0.5f;
+
+    // ==============================
+    // ✅ A.1) NUEVO: miembros
+    float zoom = 1.0f;          // 1.0 = normal, 4.0 = 300% más grande (4x)
+    bool  alignTopLeft = false; // true = pegar al borde superior-izquierdo
+    // ==============================
 };
 
 //------------------------------------------------------------------------------
@@ -689,11 +729,19 @@ public:
         // ✅ Siempre cargar SOLO ibai.png (no depende del preset)
         loadSheetsForPreset (0);
 
+        // ==============================
+        // ✅ A.3) Zoom 4x + anclaje top-left
+        grasaSprite.setZoom (4.0f);          // 300% más grande => 4x
+        grasaSprite.setAlignTopLeft (true);  // empieza pegado al borde del componente
+        // ==============================
+
         syncButtonsFromParam();
         syncSheetsFromParams();
 
         startTimerHz (30);
-        setSize (520, 340);
+
+        // ✅ F) recomendado
+        setSize (520, 820);
     }
 
     ~MinimalEditor() override
@@ -719,50 +767,71 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (16);
+        // ✅ B.1) sin márgenes globales
+        auto area = getLocalBounds(); // ✅ sin márgenes, para que el sheet pueda tocar borde
 
-        // Header
-        int headerH = 56;
+        // ==============================
+        // ✅ C) Header 100% más grande (doble)
+        int headerH = 112;
         const float har = header.getFrameAspect();
         if (har > 0.01f)
         {
             headerH = juce::roundToInt ((float) area.getWidth() / har);
-            headerH = juce::jlimit (40, 80, headerH);
+            headerH = juce::jlimit (80, 160, headerH);
         }
 
         header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
-        area.removeFromTop (10);
 
-        // ✅ Sheet único (GRASA) - FIX: no robar espacio mínimo de knobs + botones
+        // (opcional) gap bajo header
+        area.removeFromTop (0);
+        // ==============================
+
+        // ==============================
+        // ✅ E) Reemplazo COMPLETO del bloque sprite+knobs por el robusto
+
+        // ✅ Botones (constante)
         const int btnH = 34;
-        const int minKnobArea = 170;          // ~160 knob + un poco de margen
+
+        // ✅ Knobs: +50% vs antes
+        const int minKnobArea = 240;          // antes ~170, ahora queremos knobs más grandes
         const int reserved = btnH + 10 + minKnobArea;
 
-        int spriteH = juce::jmin (area.getWidth(), 200);
-        spriteH = juce::jlimit (80, 200, juce::jmin (spriteH, area.getHeight() - reserved));
+        // ✅ Sheet (GRASA) - queremos 300% más grande => 4x altura "deseada"
+        int desiredSpriteH = juce::jmin (area.getWidth(), 200) * 4;
 
-        grasaSprite.setBounds (area.removeFromTop (spriteH).reduced (6, 0));
+        // limita por lo disponible, sin comerse knobs+botones
+        int spriteH = juce::jlimit (80, desiredSpriteH,
+                                    juce::jmax (80, area.getHeight() - reserved));
+
+        // ✅ B.2) full bleed (toca bordes) - SIN .reduced(6,0)
+        grasaSprite.setBounds (area.removeFromTop (spriteH));
         area.removeFromTop (10);
 
-        // ✅ Fila de 2 knobs (GRASA + MIX) - FIX: evitar negativos
+        // ✅ Zona knobs robusta (evita negativos)
         auto knobRow = area.removeFromTop (juce::jmax (0, area.getHeight() - (btnH + 10)));
+
+        // Para que los knobs NO toquen borde (solo el sheet toca borde), metemos padding aquí:
+        knobRow = knobRow.reduced (16, 0);
+
         auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
         auto right = knobRow.reduced (6, 0);
 
-        const int knobH = juce::jmin (left.getHeight(), 160);
+        // ✅ D.1) Knobs 50% más grandes (slot)
+        const int knobH = juce::jmin (left.getHeight(), 240);
         grasaKnob.setBounds (left.removeFromTop (knobH));
         mixKnob.setBounds   (right.removeFromTop (knobH));
 
         area.removeFromTop (10);
 
-        // Botones
-        auto btnRow = area.removeFromTop (btnH);
-
+        // ✅ Botones
+        auto btnRow = area.removeFromTop (btnH).reduced (16, 0);
         auto bL = btnRow.removeFromLeft (btnRow.getWidth() / 2).reduced (4, 0);
         auto bR = btnRow.reduced (4, 0);
 
         vaqueroBtn.setBounds (bL);
         magoBtn.setBounds (bR);
+
+        // ==============================
     }
 
 private:
