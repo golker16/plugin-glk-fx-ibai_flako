@@ -41,7 +41,7 @@ namespace plugin
 
     struct PresetRegistry
     {
-        static const std::array<PresetItem, 9> items;
+        static const std::array<PresetItem, 2> items;
     };
 }
 
