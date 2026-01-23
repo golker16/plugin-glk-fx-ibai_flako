@@ -34,7 +34,7 @@ struct Preset_Vaquero
         static Biquad makeLowShelf (float sr, float freq, float q, float gainDb) noexcept
         {
             const float A  = std::pow (10.0f, gainDb / 40.0f);
-            const float w0 = 2.0f * (float) M_PI * (freq / sr);
+            const float w0 = 2.0f * juce::MathConstants<float>::pi * (freq / sr);
             const float cs = std::cos (w0);
             const float sn = std::sin (w0);
             const float alpha = sn / (2.0f * juce::jmax (0.001f, q));
@@ -56,7 +56,7 @@ struct Preset_Vaquero
         static Biquad makeHighShelf (float sr, float freq, float q, float gainDb) noexcept
         {
             const float A  = std::pow (10.0f, gainDb / 40.0f);
-            const float w0 = 2.0f * (float) M_PI * (freq / sr);
+            const float w0 = 2.0f * juce::MathConstants<float>::pi * (freq / sr);
             const float cs = std::cos (w0);
             const float sn = std::sin (w0);
             const float alpha = sn / (2.0f * juce::jmax (0.001f, q));
