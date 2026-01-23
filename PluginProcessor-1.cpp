@@ -733,17 +733,30 @@ private:
         return juce::jlimit (0, 1, (int) std::lround (v));
     }
 
+    // ✅ IMPLEMENTACIÓN PEDIDA:
+    // - Cambia getNumChoices() -> getNumSteps()
+    // - Usa convertTo0to1() para normalizar (más correcto/robusto)
     void setPreampIndex (int idx)
     {
         if (preampParam == nullptr)
             return;
 
         int maxIdx = 1;
-        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
-            maxIdx = juce::jmax (1, choice->getNumChoices() - 1);
+        float norm = 0.0f;
 
-        idx = juce::jlimit (0, maxIdx, idx);
-        const float norm = (maxIdx > 0) ? ((float) idx / (float) maxIdx) : 0.0f;
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
+        {
+            // Opción A (estable): getNumSteps()
+            maxIdx = juce::jmax (1, choice->getNumSteps() - 1);
+
+            idx  = juce::jlimit (0, maxIdx, idx);
+            norm = choice->convertTo0to1 ((float) idx);
+        }
+        else
+        {
+            idx  = juce::jlimit (0, maxIdx, idx);
+            norm = (maxIdx > 0) ? ((float) idx / (float) maxIdx) : 0.0f;
+        }
 
         preampParam->beginChangeGesture();
         preampParam->setValueNotifyingHost (norm);
@@ -794,7 +807,6 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
-
 
 
 
