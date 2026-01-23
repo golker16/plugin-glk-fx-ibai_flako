@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <cmath>
 
 // Si usas juce_add_binary_data en CMake, existirá BinaryData.h
 // y definimos PLUGIN_HAS_ASSETS=1 desde CMake para habilitarlo.
@@ -182,3 +183,52 @@ namespace plugin::ui
         }
     };
 } // namespace plugin::ui
+
+
+//==============================================================================
+// "Header" mínimo del plugin (para que el proyecto funcione SIN PluginProcessor.h)
+//
+// Nota: Lo metemos aquí porque indicaste que no habrá más archivos.
+// Si luego vuelves a tener PluginProcessor.h/PluginEditor.h, mueve esto allí.
+class Saturador1AudioProcessor : public juce::AudioProcessor
+{
+public:
+    Saturador1AudioProcessor();
+    ~Saturador1AudioProcessor() override = default;
+
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+    const juce::String getName() const override;
+
+    bool acceptsMidi() const override;
+    bool producesMidi() const override;
+    bool isMidiEffect() const override;
+    double getTailLengthSeconds() const override;
+
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
+    void changeProgramName (int index, const juce::String& newName) override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+
+   #ifndef JucePlugin_PreferredChannelConfigurations
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+   #endif
+
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    bool hasEditor() const override;
+    juce::AudioProcessorEditor* createEditor() override;
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+private:
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Saturador1AudioProcessor)
+};
+
