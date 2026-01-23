@@ -733,13 +733,19 @@ public:
         header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
         area.removeFromTop (10);
 
-        // ✅ Sheet único (GRASA)
-        const int spriteH = juce::jmin (area.getWidth(), 200);
+        // ✅ Sheet único (GRASA) - FIX: no robar espacio mínimo de knobs + botones
+        const int btnH = 34;
+        const int minKnobArea = 170;          // ~160 knob + un poco de margen
+        const int reserved = btnH + 10 + minKnobArea;
+
+        int spriteH = juce::jmin (area.getWidth(), 200);
+        spriteH = juce::jlimit (80, 200, juce::jmin (spriteH, area.getHeight() - reserved));
+
         grasaSprite.setBounds (area.removeFromTop (spriteH).reduced (6, 0));
         area.removeFromTop (10);
 
-        // ✅ Fila de 2 knobs (GRASA + MIX)
-        auto knobRow = area.removeFromTop (area.getHeight() - 44); // deja sitio para botones
+        // ✅ Fila de 2 knobs (GRASA + MIX) - FIX: evitar negativos
+        auto knobRow = area.removeFromTop (juce::jmax (0, area.getHeight() - (btnH + 10)));
         auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
         auto right = knobRow.reduced (6, 0);
 
@@ -750,7 +756,6 @@ public:
         area.removeFromTop (10);
 
         // Botones
-        const int btnH = 34;
         auto btnRow = area.removeFromTop (btnH);
 
         auto bL = btnRow.removeFromLeft (btnRow.getWidth() / 2).reduced (4, 0);
