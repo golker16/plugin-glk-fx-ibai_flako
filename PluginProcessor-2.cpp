@@ -1,9 +1,8 @@
 // PluginProcessor-2.cpp
 #include "PluginProcessor.h"
-#include "PresetRegistry.h" // define plugin::PresetRegistry::items
+#include "PresetRegistry.h"
 #include <cstring>
-#include <cmath>            // std::lround (por seguridad)
-
+#include <cmath>
 
 //==============================================================================
 // Parameters
@@ -11,22 +10,13 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    // Mantener IDs (drive/tone) para no romper estados/automatizaciones.
-    params.push_back (std::make_unique<juce::AudioParameterFloat>(
-        "drive", "Tone 1",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.0001f),
-        0.5f));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat>(
-        "tone", "Tone 2",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.0001f),
-        0.5f));
-
+    // ✅ Único control: Mix (bipolar alrededor de 0.5)
     params.push_back (std::make_unique<juce::AudioParameterFloat>(
         "mix", "Mix",
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.0001f),
-        1.0f));
+        0.5f));
 
+    // ✅ Selector de preset (se controla con botones en el editor)
     juce::StringArray preampChoices;
     for (const auto& it : PresetRegistry::items)
         preampChoices.add (it.displayName);
@@ -35,7 +25,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
         preampChoices.add ("(none)");
 
     params.push_back (std::make_unique<juce::AudioParameterChoice>(
-        "preamp", "Preamp:",
+        "preamp", "Preset",
         preampChoices,
         0));
 
@@ -44,15 +34,12 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
 
 //==============================================================================
 // Constructor / basic overrides
-
 YourPluginAudioProcessor::YourPluginAudioProcessor()
     : juce::AudioProcessor (BusesProperties()
                             .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                             .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
     , apvts (*this, nullptr, "PARAMS", makeLayout())
 {
-    pTone1  = apvts.getRawParameterValue ("drive");
-    pTone2  = apvts.getRawParameterValue ("tone");
     pMix    = apvts.getRawParameterValue ("mix");
     pPreamp = apvts.getRawParameterValue ("preamp");
 }
@@ -101,7 +88,6 @@ void YourPluginAudioProcessor::setStateInformation (const void* data, int sizeIn
 
 //==============================================================================
 // Prepare
-
 static inline float loadOr (const std::atomic<float>* p, float def) noexcept
 {
     return (p != nullptr) ? p->load() : def;
@@ -110,11 +96,6 @@ static inline float loadOr (const std::atomic<float>* p, float def) noexcept
 void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = (sampleRate > 1000.0 ? sampleRate : 48000.0);
-
-    tone1Sm.reset (sr, 0.02);
-    mixSm  .reset (sr, 0.02);
-    tone1Sm.setCurrentAndTargetValue (loadOr (pTone1, 0.5f));
-    mixSm  .setCurrentAndTargetValue (loadOr (pMix,   1.0f));
 
     maxBlockSizePrepared = juce::jmax (1, samplesPerBlock);
 
@@ -125,7 +106,7 @@ void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     wetOld   .setSize (wetCh, maxBlockSizePrepared, false, false, true);
     wetNew   .setSize (wetCh, maxBlockSizePrepared, false, false, true);
 
-    // ----------------- destruir estados existentes (A y B) de forma segura -----------------
+    // destruir estados existentes (A y B) de forma segura
     auto destructBank = [&] (PresetStateBank& bank,
                              std::array<bool, 2>& flags,
                              int presetIndex,
@@ -139,13 +120,10 @@ void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
             return;
 
         for (int ch = 0; ch < channels; ++ch)
-        {
             if (flags[(size_t) ch])
                 pr->destruct ((void*) &bank[(size_t) ch]);
-        }
     };
 
-    // A usa activePresetIndex / B usa pendingPresetIndex
     destructBank (presetStateA, presetStateConstructedA, activePresetIndex, 2);
     destructBank (presetStateB, presetStateConstructedB, pendingPresetIndex, 2);
 
@@ -168,7 +146,7 @@ void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     stereoA.reset();
     stereoB.reset();
 
-    // ----------------- seleccionar preset inicial -----------------
+    // seleccionar preset inicial
     activePresetIndex  = -1;
     pendingPresetIndex = -1;
     activePreset       = nullptr;
@@ -179,10 +157,9 @@ void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
         const int desiredPreset = juce::jlimit (0, maxIdx, (int) std::lround (loadOr (pPreamp, 0.0f)));
 
         activePresetIndex  = desiredPreset;
-        pendingPresetIndex = desiredPreset; // describe el banco inactivo (vacío al inicio)
+        pendingPresetIndex = desiredPreset;
         activePreset       = &PresetRegistry::items[(size_t) desiredPreset];
 
-        // construir activo (solo canales disponibles)
         for (int ch = 0; ch < wetCh; ++ch)
         {
             void* st = (void*) &getActiveStateStorage (ch);
@@ -200,17 +177,11 @@ void YourPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
 }
 
 //==============================================================================
-// Chain renderers (x1 fijo)
-
-void YourPluginAudioProcessor::renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples)
+// Chain renderers
+void YourPluginAudioProcessor::renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples, const plugin::Knobs& knobs)
 {
     if (activePreset == nullptr || activePreset->process == nullptr)
         return;
-
-    plugin::Knobs knobs;
-    knobs.tone1_01 = loadOr (pTone1, 0.5f);
-    knobs.tone2_01 = loadOr (pTone2, 0.5f);
-    knobs.mix01    = loadOr (pMix,   1.0f);
 
     float* wetL = io.getWritePointer (0);
     float* wetR = (wetCh > 1) ? io.getWritePointer (1) : nullptr;
@@ -235,7 +206,7 @@ void YourPluginAudioProcessor::renderChainA (juce::AudioBuffer<float>& io, int w
     }
 }
 
-void YourPluginAudioProcessor::renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples)
+void YourPluginAudioProcessor::renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples, const plugin::Knobs& knobs)
 {
     if (pendingPresetIndex < 0 || pendingPresetIndex >= (int) PresetRegistry::items.size())
         return;
@@ -243,11 +214,6 @@ void YourPluginAudioProcessor::renderChainB (juce::AudioBuffer<float>& io, int w
     const auto* pendingPreset = &PresetRegistry::items[(size_t) pendingPresetIndex];
     if (pendingPreset == nullptr || pendingPreset->process == nullptr)
         return;
-
-    plugin::Knobs knobs;
-    knobs.tone1_01 = loadOr (pTone1, 0.5f);
-    knobs.tone2_01 = loadOr (pTone2, 0.5f);
-    knobs.mix01    = loadOr (pMix,   1.0f);
 
     float* wetL = io.getWritePointer (0);
     float* wetR = (wetCh > 1) ? io.getWritePointer (1) : nullptr;
@@ -274,18 +240,14 @@ void YourPluginAudioProcessor::renderChainB (juce::AudioBuffer<float>& io, int w
 
 //==============================================================================
 // Transition
-
-void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int numSamples)
+void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int /*numSamples*/)
 {
-    juce::ignoreUnused (numSamples);
-
     if (transitioning)
         return;
 
     if (newPreset < 0 || newPreset >= (int) PresetRegistry::items.size())
         return;
 
-    // Duración de crossfade (10ms clamp 5..20ms)
     const int minS = juce::jmax (8, (int) std::lround (sr * 0.005));
     const int maxS = juce::jmax (minS + 1, (int) std::lround (sr * 0.020));
     const int defS = (int) std::lround (sr * 0.010);
@@ -293,7 +255,6 @@ void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int nu
     xfadeTotalSamples = juce::jlimit (minS, maxS, defS);
     xfadePosSamples   = 0;
 
-    // Destruir el preset actualmente construido en el banco INACTIVO (pending) si aplica
     const int oldInactivePreset = pendingPresetIndex;
     if (oldInactivePreset >= 0 && oldInactivePreset < (int) PresetRegistry::items.size())
     {
@@ -301,10 +262,8 @@ void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int nu
         if (oldPr != nullptr && oldPr->destruct != nullptr)
         {
             for (int ch = 0; ch < wetCh; ++ch)
-            {
                 if (getPendingConstructed (ch))
                     oldPr->destruct ((void*) &getPendingStateStorage (ch));
-            }
         }
     }
 
@@ -316,7 +275,6 @@ void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int nu
 
     pendingPresetIndex = newPreset;
 
-    // Construir preset destino en el banco inactivo
     const auto* pr = &PresetRegistry::items[(size_t) pendingPresetIndex];
     const float pendingSr = (float) sr;
 
@@ -336,13 +294,6 @@ void YourPluginAudioProcessor::beginTransition (int newPreset, int wetCh, int nu
         if (pr->prepare) pr->prepare (st, pendingSr);
         if (pr->reset)   pr->reset (st);
     }
-
-    // Asegurar buffers de crossfade
-    if (wetOld.getNumChannels() != wetCh || wetOld.getNumSamples() < maxBlockSizePrepared)
-        wetOld.setSize (wetCh, maxBlockSizePrepared, false, false, true);
-
-    if (wetNew.getNumChannels() != wetCh || wetNew.getNumSamples() < maxBlockSizePrepared)
-        wetNew.setSize (wetCh, maxBlockSizePrepared, false, false, true);
 
     transitioning = true;
 }
@@ -365,7 +316,6 @@ void YourPluginAudioProcessor::commitTransition (int wetCh)
                  ? &PresetRegistry::items[(size_t) activePresetIndex]
                  : nullptr;
 
-    // El banco inactivo ahora contiene el preset viejo (para una futura destrucción segura)
     pendingPresetIndex = oldActivePreset;
 
     transitioning = false;
@@ -374,94 +324,21 @@ void YourPluginAudioProcessor::commitTransition (int wetCh)
 
 //==============================================================================
 // Process
-
 void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
     const int numCh      = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
-
-    const int wetCh = juce::jmax (1, juce::jmin (2, numCh));
-
-    // Si cambió el layout (mono<->stereo), construir/destruir canal 1 según corresponda
-    if (wetCh != preparedNumChannels)
-    {
-        // 1) si pasamos a mono: destruir canal 1 en ambos bancos si estaba construido
-        if (wetCh == 1)
-        {
-            auto destructCh1 = [&] (PresetStateBank& bank, std::array<bool,2>& flags, int presetIndex)
-            {
-                if (flags[1] && presetIndex >= 0 && presetIndex < (int) PresetRegistry::items.size())
-                {
-                    const auto* pr = &PresetRegistry::items[(size_t) presetIndex];
-                    if (pr != nullptr && pr->destruct != nullptr)
-                        pr->destruct ((void*) &bank[1]);
-                }
-                flags[1] = false;
-                std::memset (&bank[1], 0, sizeof (PresetStateStorage));
-            };
-
-            destructCh1 (*activeState,  *activeConstructed,  activePresetIndex);
-            destructCh1 (*pendingState, *pendingConstructed, pendingPresetIndex);
-        }
-        // 2) si pasamos a stereo: construir canal 1 en activo (y en pending si estamos en transición)
-        else if (wetCh == 2)
-        {
-            auto constructCh1 = [&] (PresetStateBank& bank, std::array<bool,2>& flags, int presetIndex, StereoLink& stereo)
-            {
-                if (flags[1] || presetIndex < 0 || presetIndex >= (int) PresetRegistry::items.size())
-                    return;
-
-                const auto* pr = &PresetRegistry::items[(size_t) presetIndex];
-                if (pr == nullptr)
-                    return;
-
-                void* st = (void*) &bank[1];
-
-                if (pr->construct != nullptr)
-                {
-                    pr->construct (st);
-                    flags[1] = true;
-                }
-
-                if (pr->prepare) pr->prepare (st, (float) sr);
-                if (pr->reset)   pr->reset (st);
-
-                stereo.prepare ((float) sr);
-                stereo.reset();
-            };
-
-            constructCh1 (*activeState,  *activeConstructed,  activePresetIndex,  stereoA);
-            if (transitioning)
-                constructCh1 (*pendingState, *pendingConstructed, pendingPresetIndex, stereoB);
-        }
-
-        preparedNumChannels = wetCh;
-
-        wetBuffer.setSize (wetCh, juce::jmax (maxBlockSizePrepared, numSamples), false, false, true);
-        wetOld   .setSize (wetCh, juce::jmax (maxBlockSizePrepared, numSamples), false, false, true);
-        wetNew   .setSize (wetCh, juce::jmax (maxBlockSizePrepared, numSamples), false, false, true);
-    }
-
-    if (numSamples > maxBlockSizePrepared)
-    {
-        maxBlockSizePrepared = numSamples;
-        wetBuffer.setSize (wetCh, maxBlockSizePrepared, false, false, true);
-        wetOld   .setSize (wetCh, maxBlockSizePrepared, false, false, true);
-        wetNew   .setSize (wetCh, maxBlockSizePrepared, false, false, true);
-    }
+    const int wetCh      = juce::jmax (1, juce::jmin (2, numCh));
 
     for (int ch = 2; ch < numCh; ++ch)
         buffer.clear (ch, 0, numSamples);
 
-    auto* ch0 = buffer.getWritePointer (0);
-    auto* ch1 = (numCh > 1) ? buffer.getWritePointer (1) : nullptr;
+    // knobs (por bloque)
+    plugin::Knobs knobs;
+    knobs.mix01 = loadOr (pMix, 0.5f);
 
-    tone1Sm.setTargetValue (loadOr (pTone1, 0.5f));
-    mixSm  .setTargetValue (loadOr (pMix,   1.0f));
-
-    // preset deseado
     int desiredPreset = 0;
     if (!PresetRegistry::items.empty())
     {
@@ -469,7 +346,6 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         desiredPreset = juce::jlimit (0, maxIdx, (int) std::lround (loadOr (pPreamp, 0.0f)));
     }
 
-    // transición SOLO por preset (sin oversampling)
     if (!transitioning && !PresetRegistry::items.empty())
     {
         const bool needPresetChange = (activePreset == nullptr || desiredPreset != activePresetIndex);
@@ -477,32 +353,34 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             beginTransition (desiredPreset, wetCh, numSamples);
     }
 
-    // 0) construir wetBuffer (copia dry->wet)
-    if (wetBuffer.getNumChannels() != wetCh || wetBuffer.getNumSamples() < numSamples)
-        wetBuffer.setSize (wetCh, numSamples, false, false, true);
+    // input -> wet
+    wetBuffer.setSize (wetCh, numSamples, false, false, true);
+
+    auto* inL = buffer.getReadPointer (0);
+    auto* inR = (numCh > 1) ? buffer.getReadPointer (1) : nullptr;
 
     float* wetL = wetBuffer.getWritePointer (0);
     float* wetR = (wetCh > 1) ? wetBuffer.getWritePointer (1) : nullptr;
 
     for (int i = 0; i < numSamples; ++i)
     {
-        wetL[i] = ch0[i];
+        wetL[i] = inL[i];
         if (wetR != nullptr)
-            wetR[i] = (ch1 != nullptr) ? ch1[i] : ch0[i];
+            wetR[i] = (inR != nullptr) ? inR[i] : inL[i];
     }
 
-    // 1) procesar wet (crossfade si corresponde)
+    // procesar + crossfade
     if (!transitioning)
     {
-        renderChainA (wetBuffer, wetCh, numSamples);
+        renderChainA (wetBuffer, wetCh, numSamples, knobs);
     }
     else
     {
         wetOld.makeCopyOf (wetBuffer, true);
         wetNew.makeCopyOf (wetBuffer, true);
 
-        renderChainA (wetOld, wetCh, numSamples);
-        renderChainB (wetNew, wetCh, numSamples);
+        renderChainA (wetOld, wetCh, numSamples, knobs);
+        renderChainB (wetNew, wetCh, numSamples, knobs);
 
         float* oL   = wetOld.getWritePointer (0);
         float* nL   = wetNew.getWritePointer (0);
@@ -531,27 +409,15 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             commitTransition (wetCh);
     }
 
-    // 2) Mix (equal-power)
+    // ✅ output = 100% procesado (sin dry/wet)
+    auto* outL = buffer.getWritePointer (0);
+    auto* outR = (numCh > 1) ? buffer.getWritePointer (1) : nullptr;
+
     for (int i = 0; i < numSamples; ++i)
     {
-        const float mix01 = mixSm.getNextValue();
-
-        const float inL = ch0[i];
-        const float inR = (ch1 != nullptr) ? ch1[i] : inL;
-
-        const float wL = wetL[i];
-        const float wR = (wetR != nullptr) ? wetR[i] : wL;
-
-        if (mix01 <= 1.0e-4f)
-        {
-            ch0[i] = inL;
-            if (ch1 != nullptr) ch1[i] = inR;
-            continue;
-        }
-
-        ch0[i] = plugin::equalPowerMix (inL, wL, mix01);
-        if (ch1 != nullptr)
-            ch1[i] = plugin::equalPowerMix (inR, wR, mix01);
+        outL[i] = wetL[i];
+        if (outR != nullptr)
+            outR[i] = (wetR != nullptr) ? wetR[i] : wetL[i];
     }
 }
 
@@ -561,6 +427,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new YourPluginAudioProcessor();
 }
+
 
 
 
