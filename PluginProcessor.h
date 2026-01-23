@@ -13,6 +13,11 @@
 #include <array>
 #include <type_traits>
 #include <cstring>
+#include <cstddef>   // std::byte, size_t
+
+// 👇 Agrega estos includes (para conocer sizeof(State))
+#include "preset-Neve1073.h"
+#include "preset-API312512.h"
 
 //==============================================================================
 // Preset DSP registry
@@ -48,12 +53,24 @@ namespace plugin
 using PresetRegistry = plugin::PresetRegistry;
 
 //==============================================================================
-// Preset state storage
+// Preset state storage (FIX: tamaño + alineación correctos para placement-new)
 //==============================================================================
 
-struct alignas(16) PresetStateStorage
+// Calcula el máximo tamaño/alineación entre los State de los presets
+constexpr size_t kMaxPresetStateBytes =
+    (sizeof(Preset_Neve1073::State) > sizeof(Preset_API312512::State))
+        ? sizeof(Preset_Neve1073::State)
+        : sizeof(Preset_API312512::State);
+
+constexpr size_t kMaxPresetStateAlign =
+    (alignof(Preset_Neve1073::State) > alignof(Preset_API312512::State))
+        ? alignof(Preset_Neve1073::State)
+        : alignof(Preset_API312512::State);
+
+// ✅ Storage con tamaño y alineación correctos para placement-new
+struct alignas(kMaxPresetStateAlign) PresetStateStorage
 {
-    std::array<std::uint8_t, 256> bytes {};
+    std::array<std::byte, kMaxPresetStateBytes> bytes {};
 };
 
 using PresetStateBank = std::array<PresetStateStorage, 2>;
@@ -204,6 +221,7 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YourPluginAudioProcessor)
 };
+
 
 
 
