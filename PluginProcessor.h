@@ -1,12 +1,82 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "funciones.h"
+
+//==============================================================================
+// Plugin processor
+//==============================================================================
+//
+// Nota: Oversampling + dry-delay fueron eliminados. El procesamiento es SIEMPRE x1.
+//
+
 #include <array>
 #include <type_traits>
 #include <cstring>
-#include <cmath>
-#include "funciones.h"
-#include "PresetRegistry.h"
+
+//==============================================================================
+// Preset DSP registry
+//==============================================================================
+
+namespace plugin
+{
+    struct Knobs
+    {
+        float tone1_01 = 0.5f;
+        float tone2_01 = 0.5f;
+        float mix01    = 1.0f;
+    };
+
+    using ConstructFn = void (*)(void* state);
+    using PrepareFn   = void (*)(void* state, float sampleRate);
+    using ResetFn     = void (*)(void* state);
+    using DestructFn  = void (*)(void* state);
+
+    using ProcessFn = float (*)(void* state, float x, const Knobs& k);
+
+    struct PresetItem
+    {
+        const char* displayName = "";
+        ConstructFn construct = nullptr;
+        PrepareFn   prepare   = nullptr;
+        ResetFn     reset     = nullptr;
+        DestructFn  destruct  = nullptr;
+        ProcessFn   process   = nullptr;
+    };
+
+    struct PresetRegistry
+    {
+        static const std::array<PresetItem, 9> items;
+    };
+}
+
+using PresetRegistry = plugin::PresetRegistry;
+
+//==============================================================================
+// Preset state storage
+//==============================================================================
+
+struct alignas(16) PresetStateStorage
+{
+    std::array<std::uint8_t, 256> bytes {};
+};
+
+using PresetStateBank = std::array<PresetStateStorage, 2>;
+
+//==============================================================================
+// Stereo linking helper
+//==============================================================================
+
+struct StereoLink
+{
+    void prepare (float /*sr*/) {}
+    void reset() {}
+    inline void processSample (float& /*l*/, float& /*r*/) {}
+};
+
+//==============================================================================
+// Main processor
+//==============================================================================
 
 class YourPluginAudioProcessor : public juce::AudioProcessor
 {
@@ -14,15 +84,7 @@ public:
     YourPluginAudioProcessor();
     ~YourPluginAudioProcessor() override = default;
 
-    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
-
-    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
-
-    juce::AudioProcessorEditor* createEditor() override;
-    bool hasEditor() const override;
-
+    // JUCE overrides
     const juce::String getName() const override;
 
     bool acceptsMidi() const override;
@@ -37,274 +99,113 @@ public:
     const juce::String getProgramName (int index) override;
     void changeProgramName (int index, const juce::String& newName) override;
 
+    bool hasEditor() const override;
+    juce::AudioProcessorEditor* createEditor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // Public access to APVTS
     juce::AudioProcessorValueTreeState apvts;
 
 private:
-    //==============================================================================
-    // ✅ StereoInteract (PRO): crosstalk freq+nivel + micro allpass (fase/latencia muy leve)
-    //
-    // - Crosstalk dependiente de frecuencia:
-    //     inyecta principalmente "mid band" (LP_hi - LP_lo) del canal opuesto
-    //     y un poquito de low (LP) -> menos highs, menos fizz/IMD.
-    //
-    // - Crosstalk dependiente de nivel:
-    //     amount sube suavemente con el nivel (envelope RMS rápido).
-    //
-    // - Micro allpass:
-    //     1er orden, coef ligeramente distinto L/R y ligeramente dependiente de nivel,
-    //     para sensación "consola/analógica" (sin chorusing ni combs evidentes).
-    struct StereoInteract
+    // Helpers: active/pending banks accessors
+    inline PresetStateStorage& getActiveStateStorage (int ch) noexcept
     {
-        void prepare (float sampleRateHz) noexcept
-        {
-            sr = (sampleRateHz > 1000.0f ? sampleRateHz : 192000.0f);
+        return (*activeState)[(size_t) juce::jlimit (0, 1, ch)];
+    }
 
-            // envelope (nivel) ~ 12ms
-            envAlpha = alphaFromMs (12.0f);
+    inline PresetStateStorage& getPendingStateStorage (int ch) noexcept
+    {
+        return (*pendingState)[(size_t) juce::jlimit (0, 1, ch)];
+    }
 
-            // filtros para banda mid (aprox 350Hz..2.2kHz)
-            setMidBandHz (2200.0f, 350.0f);
+    inline bool& getActiveConstructed (int ch) noexcept
+    {
+        return (*activeConstructed)[(size_t) juce::jlimit (0, 1, ch)];
+    }
 
-            // low para un poco de "glue" (más realista que fullband)
-            lowAlpha = alphaFromHz (160.0f);
+    inline bool& getPendingConstructed (int ch) noexcept
+    {
+        return (*pendingConstructed)[(size_t) juce::jlimit (0, 1, ch)];
+    }
 
-            // allpass micro (muy sutil)
-            apBase = 0.62f;     // 0..1, más cerca de 1 => más fase/retardo
-            apVar  = 0.010f;    // variación por nivel (muy pequeña)
+    // Crossfade helper curves (equal power)
+    inline float xfadeGainA (float t01) const noexcept
+    {
+        t01 = juce::jlimit (0.0f, 1.0f, t01);
+        return std::cos (0.5f * juce::MathConstants<float>::pi * t01);
+    }
 
-            reset();
-        }
+    inline float xfadeGainB (float t01) const noexcept
+    {
+        t01 = juce::jlimit (0.0f, 1.0f, t01);
+        return std::sin (0.5f * juce::MathConstants<float>::pi * t01);
+    }
 
-        void reset() noexcept
-        {
-            envP = 0.0f;
-
-            // Mid band LPs por canal (para generar band)
-            midHiLP[0] = midHiLP[1] = 0.0f;
-            midLoLP[0] = midLoLP[1] = 0.0f;
-
-            lowLP[0] = lowLP[1] = 0.0f;
-
-            // Allpass states (x1,y1) por canal
-            ap_x1[0] = ap_x1[1] = 0.0f;
-            ap_y1[0] = ap_y1[1] = 0.0f;
-        }
-
-        void setMidBandHz (float hiHz, float loHz) noexcept
-        {
-            midHiAlpha = alphaFromHz (juce::jlimit (600.0f, 6000.0f, hiHz));
-            midLoAlpha = alphaFromHz (juce::jlimit (80.0f,  1200.0f, loHz));
-        }
-
-        // Procesa IN-PLACE una muestra estéreo
-        inline void processSample (float& xL, float& xR) noexcept
-        {
-            // -------------------------
-            // 1) Nivel (para amount dependiente de drive/saturación)
-            const float p = 0.5f * (xL * xL + xR * xR);
-            envP = envAlpha * envP + (1.0f - envAlpha) * p;
-
-            // level01: curva suave
-            const float rms = std::sqrt (envP + 1.0e-12f);
-            float level01 = rms * 1.25f;                  // calibración heurística
-            level01 = juce::jlimit (0.0f, 1.0f, level01);
-
-            // amount base (muy sutil) + sube con nivel
-            const float ctBase = 0.0012f;
-            const float ctMax  = 0.0032f;
-            const float ctAmt  = ctBase + (ctMax - ctBase) * (level01 * level01);
-
-            // -------------------------
-            // 2) Crosstalk dependiente de frecuencia
-            // midBandOther = LP_hi(other) - LP_lo(other)
-            // lowOther     = LP_low(other)
-            const float midOtherFromR = midBandFrom (xR, 1);
-            const float midOtherFromL = midBandFrom (xL, 0);
-
-            const float lowOtherFromR = lowFrom (xR, 1);
-            const float lowOtherFromL = lowFrom (xL, 0);
-
-            // pesos: más mids, un poco de lows
-            const float wMid = 1.0f;
-            const float wLow = 0.55f;
-
-            const float injL = (wMid * midOtherFromR + wLow * lowOtherFromR);
-            const float injR = (wMid * midOtherFromL + wLow * lowOtherFromL);
-
-            xL = xL + ctAmt * injL;
-            xR = xR + ctAmt * injR;
-
-            // -------------------------
-            // 3) Micro allpass (fase) con tiny diferencia L/R
-            // coef base + variación por nivel (opuesta entre canales)
-            float aL = apBase + apVar * level01;
-            float aR = apBase - apVar * level01;
-
-            aL = juce::jlimit (0.10f, 0.95f, aL);
-            aR = juce::jlimit (0.10f, 0.95f, aR);
-
-            xL = allpass1 (xL, 0, aL);
-            xR = allpass1 (xR, 1, aR);
-        }
-
-    private:
-        inline float alphaFromHz (float fc) const noexcept
-        {
-            constexpr float twoPi = 6.2831853071795864769f;
-            const float safeSr = (sr > 1.0f ? sr : 1.0f);
-            return std::exp (-twoPi * (fc / safeSr));
-        }
-
-        inline float alphaFromMs (float ms) const noexcept
-        {
-            const float tau = juce::jmax (1.0e-4f, ms * 0.001f);
-            const float safeSr = (sr > 1.0f ? sr : 1.0f);
-            return std::exp (-1.0f / (tau * safeSr));
-        }
-
-        inline float onePoleLP (float y1, float x, float a) const noexcept
-        {
-            return (1.0f - a) * x + a * y1;
-        }
-
-        inline float midBandFrom (float x, int ch) noexcept
-        {
-            midHiLP[ch] = onePoleLP (midHiLP[ch], x, midHiAlpha);
-            midLoLP[ch] = onePoleLP (midLoLP[ch], x, midLoAlpha);
-            return (midHiLP[ch] - midLoLP[ch]);
-        }
-
-        inline float lowFrom (float x, int ch) noexcept
-        {
-            lowLP[ch] = onePoleLP (lowLP[ch], x, lowAlpha);
-            return lowLP[ch];
-        }
-
-        inline float allpass1 (float x, int ch, float a) noexcept
-        {
-            // 1st-order allpass:
-            // y = -a*x + x1 + a*y1
-            const float y = (-a * x) + ap_x1[ch] + (a * ap_y1[ch]);
-            ap_x1[ch] = x;
-            ap_y1[ch] = y;
-            return y;
-        }
-
-        float sr = 192000.0f;
-
-        // Nivel
-        float envAlpha = 0.999f;
-        float envP = 0.0f;
-
-        // Band shaping para crosstalk
-        float midHiAlpha = 0.98f;
-        float midLoAlpha = 0.995f;
-        float lowAlpha   = 0.999f;
-
-        float midHiLP[2] = { 0.0f, 0.0f };
-        float midLoLP[2] = { 0.0f, 0.0f };
-        float lowLP[2]   = { 0.0f, 0.0f };
-
-        // Allpass
-        float apBase = 0.62f;
-        float apVar  = 0.010f;
-        float ap_x1[2] = { 0.0f, 0.0f };
-        float ap_y1[2] = { 0.0f, 0.0f };
-    };
-
-    //==============================================================================
-    // Parameter pointers (✅ quedan solo estos)
-    std::atomic<float>* pTone1  = nullptr; // param ID: "drive" (UI: Tone 1)
-    std::atomic<float>* pTone2  = nullptr; // param ID: "tone"  (UI: Tone 2)
-    std::atomic<float>* pMix    = nullptr;
-    std::atomic<float>* pPreamp = nullptr;
-
-    // Smoothers (✅ quedan solo estos)
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> tone1Sm;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm;
-
-    //==============================================================================
-    // Buffers
-    juce::AudioBuffer<float> wetBuffer;
-
-    // En algunos hosts (incl. FL Studio) el tamaño de bloque puede variar.
-    // Guardamos el máximo inicial para poder re-inicializar buffers si crece.
-    int maxBlockSizePrepared = 0;
-
-    //==============================================================================
-    // Preset activo (stateful)
-    const PresetRegistry::PresetDesc* activePreset = nullptr;
-    int activePresetIndex = -1;
-
-    using PresetStateStorage =
-        std::aligned_storage_t<PresetRegistry::kMaxStateSize, PresetRegistry::kMaxStateAlign>;
-
-    //==============================================================================
-    // ✅ (B) Dos banks de estado + punteros active/pending (evita memcpy UB)
-    //     Bank A = actual, Bank B = pending durante transición
-    std::array<PresetStateStorage, 2> presetStateA {}; // hasta estéreo
-    std::array<PresetStateStorage, 2> presetStateB {}; // hasta estéreo
-
-    std::array<bool, 2> presetStateConstructedA {{ false, false }};
-    std::array<bool, 2> presetStateConstructedB {{ false, false }};
-
-    std::array<PresetStateStorage, 2>* activeState  = &presetStateA;
-    std::array<PresetStateStorage, 2>* pendingState = &presetStateB;
-
-    std::array<bool, 2>* activeConstructed  = &presetStateConstructedA;
-    std::array<bool, 2>* pendingConstructed = &presetStateConstructedB;
-
-    // Helpers de acceso (cómodos)
-    inline PresetStateStorage& getActiveStateStorage (int ch) noexcept  { return (*activeState)[(size_t) ch]; }
-    inline PresetStateStorage& getPendingStateStorage(int ch) noexcept  { return (*pendingState)[(size_t) ch]; }
-    inline bool& getActiveConstructed (int ch) noexcept                 { return (*activeConstructed)[(size_t) ch]; }
-    inline bool& getPendingConstructed(int ch) noexcept                 { return (*pendingConstructed)[(size_t) ch]; }
-
-    //==============================================================================
-    double sr = 48000.0;
-
-    //==============================================================================
-    // ✅ (A) Crossfade de preset (estructura de transición)
-    bool transitioning = false;
-    int  xfadeTotalSamples = 0;   // ej. 10ms en SR base (se calcula en beginTransition)
-    int  xfadePosSamples   = 0;   // contador
-
-    int pendingPresetIndex = -1;
-
-    //==============================================================================
-    // ✅ (C) StereoInteract siempre ON (dos instancias)
-    StereoInteract stereoA; // activo
-    StereoInteract stereoB; // pending durante transición
-
-    //==============================================================================
-    // ✅ (D) Buffers extra mínimos para crossfade
-    juce::AudioBuffer<float> wetOld; // salida wet de cadena A
-    juce::AudioBuffer<float> wetNew; // salida wet de cadena B
-
-    //==============================================================================
-    // ✅ (E) Helpers privados (se implementan en .cpp)
-    void beginTransition (int newPreset, int wetCh, int numSamples);
-    void commitTransition (int wetCh);
-
-    // Render de cadenas A/B (siempre x1)
+    // Render paths
     void renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
     void renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
 
-    // Gains de crossfade (equal-power)
-    inline float xfadeGainA (float t) const noexcept
-    {
-        t = juce::jlimit (0.0f, 1.0f, t);
-        return std::cos (0.5f * juce::MathConstants<float>::pi * t);
-    }
+    // Transition
+    void beginTransition (int newPreset, int wetCh, int numSamples);
+    void commitTransition (int wetCh);
 
-    inline float xfadeGainB (float t) const noexcept
-    {
-        t = juce::jlimit (0.0f, 1.0f, t);
-        return std::sin (0.5f * juce::MathConstants<float>::pi * t);
-    }
+private:
+    // Parameters (raw)
+    std::atomic<float>* pTone1  = nullptr; // "drive" -> Tone 1
+    std::atomic<float>* pTone2  = nullptr; // "tone"  -> Tone 2
+    std::atomic<float>* pMix    = nullptr; // "mix"
+    std::atomic<float>* pPreamp = nullptr; // "preamp" (choice index)
+
+    // Smoothers
+    juce::LinearSmoothedValue<float> tone1Sm;
+    juce::LinearSmoothedValue<float> mixSm;
+
+    // Sample rate / block size
+    double sr = 48000.0;
+    int maxBlockSizePrepared = 0;
+    int preparedNumChannels = 0;
+
+    // Buffers
+    juce::AudioBuffer<float> wetBuffer;
+    juce::AudioBuffer<float> wetOld;
+    juce::AudioBuffer<float> wetNew;
+
+    // Preset banks
+    PresetStateBank presetStateA {};
+    PresetStateBank presetStateB {};
+    std::array<bool, 2> presetStateConstructedA {{ false, false }};
+    std::array<bool, 2> presetStateConstructedB {{ false, false }};
+
+    PresetStateBank* activeState = &presetStateA;
+    PresetStateBank* pendingState = &presetStateB;
+
+    std::array<bool, 2>* activeConstructed = &presetStateConstructedA;
+    std::array<bool, 2>* pendingConstructed = &presetStateConstructedB;
+
+    // Active preset
+    const plugin::PresetItem* activePreset = nullptr;
+    int activePresetIndex = -1;
+
+    // Pending preset index stored in inactive bank
+    int pendingPresetIndex = -1;
+
+    // Stereo linkers per bank
+    StereoLink stereoA;
+    StereoLink stereoB;
+
+    // Crossfade state
+    bool transitioning = false;
+    int xfadeTotalSamples = 0;
+    int xfadePosSamples = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YourPluginAudioProcessor)
 };
