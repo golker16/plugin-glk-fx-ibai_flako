@@ -587,7 +587,7 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// ✅ UI: Mix + 2 botones + tu sheet ibai.png (44 frames vertical) ligado al Mix
+// ✅ REEMPLAZO PEDIDO: 2 knobs (GRASA + MIX) + 2 sheets + 2 botones + fix preamp
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -595,8 +595,10 @@ public:
     explicit MinimalEditor (YourPluginAudioProcessor& proc)
         : juce::AudioProcessorEditor (&proc)
         , processor (proc)
-        , mixKnob   ("Mix")
+        , grasaKnob ("GRASA")
+        , mixKnob   ("MIX")
     {
+        // Forzar tipografía global (si hay font embebida)
         if (auto* current = &juce::LookAndFeel::getDefaultLookAndFeel();
             current != &globalFontLnf)
         {
@@ -605,58 +607,42 @@ public:
         }
 
         setLookAndFeel (&knobLNF);
+
+        // --- GRASA (control del preset, bipolar)
+        grasaKnob.slider.setLookAndFeel (&knobLNF);
+        grasaKnob.slider.getProperties().set ("bipolar", true);
+        grasaKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
+        grasaKnob.slider.getProperties().set ("bipolarFillRight", (int) juce::Colour::fromString ("FF62D384").getARGB());
+        grasaKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
+        grasaKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
+        grasaKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        grasaKnob.label.setLookAndFeel (&knobLNF);
+        grasaKnob.slider.setDoubleClickReturnValue (true, 0.5);
+
+        // --- MIX (dry/wet, NO bipolar)
         mixKnob.slider.setLookAndFeel (&knobLNF);
-
-        mixKnob.slider.getProperties().set ("bipolar", true);
-        mixKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
-        mixKnob.slider.getProperties().set ("bipolarFillRight", (int) juce::Colour::fromString ("FF62D384").getARGB());
-
+        mixKnob.slider.getProperties().remove ("bipolar");
         mixKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
         mixKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
         mixKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
         mixKnob.label.setLookAndFeel (&knobLNF);
+        mixKnob.slider.setDoubleClickReturnValue (true, 1.0);
 
-        mixKnob.slider.setDoubleClickReturnValue (true, 0.5);
-
+        addAndMakeVisible (header);
+        addAndMakeVisible (grasaSprite);
+        addAndMakeVisible (mixSprite);
+        addAndMakeVisible (grasaKnob);
         addAndMakeVisible (mixKnob);
 
-        // --- HEADER (si existe) ---
-        addAndMakeVisible (header);
-
        #if PLUGIN_HAS_ASSETS
         {
-            juce::Image sheet;
-            if (plugin::ui::loadImageFromBinaryDataByFilename ("header.png", sheet))
-                header.setSpriteSheet (sheet, 1, 1, 1, 1);
+            juce::Image img;
+            if (plugin::ui::loadImageFromBinaryDataByFilename ("header.png", img))
+                header.setSpriteSheet (img, 1, 1, 1, 1);
         }
        #endif
 
-        // --- TU SHEET ibai.png (44 frames vertical 200x8800) ---
-        addAndMakeVisible (ibaiSprite);
-        ibaiSprite.setInterceptsMouseClicks (false, false);
-
-       #if PLUGIN_HAS_ASSETS
-        {
-            juce::Image ibai;
-            if (plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", ibai))
-            {
-                // 44 frames, 1 columna, 44 filas (vertical)
-                ibaiSprite.setSpriteSheet (ibai, 44, 1, 44);
-
-                // Inicializa según valor actual del slider (por si el host setea al abrir)
-                const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
-                ibaiSprite.setValue01 (v01);
-            }
-        }
-       #endif
-
-        // Cada vez que se mueva MIX, mueves el sprite
-        mixKnob.slider.onValueChange = [this]
-        {
-            const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
-            ibaiSprite.setValue01 (v01);
-        };
-
+        // --- Botones preset
         vaqueroBtn.setButtonText ("Vaquero");
         magoBtn.setButtonText ("Mago");
 
@@ -669,7 +655,10 @@ public:
         addAndMakeVisible (vaqueroBtn);
         addAndMakeVisible (magoBtn);
 
+        // Pointers a params
         preampParam = processor.apvts.getParameter ("preamp");
+        pGrasaAtom  = processor.apvts.getRawParameterValue ("grasa");
+        pMixAtom    = processor.apvts.getRawParameterValue ("mix");
 
         vaqueroBtn.onClick = [this]
         {
@@ -683,12 +672,18 @@ public:
                 setPreampIndex (1);
         };
 
-        mixAtt = std::make_unique<SliderAttachment> (processor.apvts, "mix", mixKnob.slider);
+        grasaAtt = std::make_unique<SliderAttachment> (processor.apvts, "grasa", grasaKnob.slider);
+        mixAtt   = std::make_unique<SliderAttachment> (processor.apvts, "mix",   mixKnob.slider);
+
+        // Cargar sheets según preset actual
+        lastPresetIdx = getPreampIndex();
+        loadSheetsForPreset (lastPresetIdx);
 
         syncButtonsFromParam();
-        startTimerHz (20);
+        syncSheetsFromParams();
 
-        setSize (460, 320);
+        startTimerHz (30);
+        setSize (520, 340);
     }
 
     ~MinimalEditor() override
@@ -701,6 +696,8 @@ public:
 
         setLookAndFeel (nullptr);
 
+        grasaKnob.label.setLookAndFeel (nullptr);
+        grasaKnob.slider.setLookAndFeel (nullptr);
         mixKnob.label.setLookAndFeel (nullptr);
         mixKnob.slider.setLookAndFeel (nullptr);
     }
@@ -714,6 +711,7 @@ public:
     {
         auto area = getLocalBounds().reduced (16);
 
+        // Header
         int headerH = 56;
         const float har = header.getFrameAspect();
         if (har > 0.01f)
@@ -725,29 +723,25 @@ public:
         header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
         area.removeFromTop (10);
 
-        // Zona principal (sprite + knob)
-        const int mainH = 190;
-        auto main = area.removeFromTop (juce::jmin (mainH, area.getHeight()));
+        // 2 columnas: GRASA y MIX
+        auto row = area.removeFromTop (area.getHeight() - 44); // deja sitio para botones
+        auto left  = row.removeFromLeft (row.getWidth() / 2).reduced (6, 0);
+        auto right = row.reduced (6, 0);
 
-        // Sprite a la izquierda, knob centrado/derecha
-        const int spriteW = 140; // (frame es 200x200) lo escalamos
-        auto leftCol = main.removeFromLeft (spriteW);
-        ibaiSprite.setBounds (leftCol.withSizeKeepingCentre (spriteW, spriteW));
-
-        // Knob ocupa el resto
-        mixKnob.setBounds (main.withSizeKeepingCentre (juce::jmin (240, main.getWidth()),
-                                                      juce::jmin (170, main.getHeight())));
+        layoutColumn (left,  grasaSprite, grasaKnob);
+        layoutColumn (right, mixSprite,   mixKnob);
 
         area.removeFromTop (10);
 
+        // Botones
         const int btnH = 34;
-        auto row = area.removeFromTop (btnH);
+        auto btnRow = area.removeFromTop (btnH);
 
-        auto left = row.removeFromLeft (row.getWidth() / 2).reduced (4, 0);
-        auto right = row.reduced (4, 0);
+        auto bL = btnRow.removeFromLeft (btnRow.getWidth() / 2).reduced (4, 0);
+        auto bR = btnRow.reduced (4, 0);
 
-        vaqueroBtn.setBounds (left);
-        magoBtn.setBounds (right);
+        vaqueroBtn.setBounds (bL);
+        magoBtn.setBounds (bR);
     }
 
 private:
@@ -757,11 +751,17 @@ private:
     {
         syncButtonsFromParam();
 
-        // Por si el host automatiza MIX sin tocar la UI: refresca sprite también
-        const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
-        ibaiSprite.setValue01 (v01);
+        const int idx = getPreampIndex();
+        if (idx != lastPresetIdx)
+        {
+            lastPresetIdx = idx;
+            loadSheetsForPreset (idx);
+        }
+
+        syncSheetsFromParams();
     }
 
+    // --- preset selector
     int getPreampIndex() const
     {
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
@@ -770,17 +770,18 @@ private:
         if (preampParam == nullptr)
             return 0;
 
+        // fallback
         const float v = preampParam->getValue();
         return juce::jlimit (0, 1, (int) std::lround (v));
     }
 
-    // ✅ compatible con tu JUCE: usa base RangedAudioParameter
+    // ✅ FIX PEDIDO (no usa AudioParameterChoice::getNumSteps privado)
     void setPreampIndex (int idx)
     {
         if (preampParam == nullptr)
             return;
 
-        const int steps  = preampParam->getNumSteps();      // >= 1
+        const int steps  = preampParam->getNumSteps();  // >= 1
         const int maxIdx = juce::jmax (1, steps - 1);
 
         idx = juce::jlimit (0, maxIdx, idx);
@@ -806,6 +807,96 @@ private:
             magoBtn.setToggleState (wantMago, juce::dontSendNotification);
     }
 
+    // --- Sheets
+    static int inferVerticalFrames (const juce::Image& img) noexcept
+    {
+        const int w = img.getWidth();
+        const int h = img.getHeight();
+        if (w > 0 && h > 0 && (h % w) == 0)
+            return juce::jmax (1, h / w);
+
+        return 1;
+    }
+
+    static bool tryLoadSheet (const juce::StringArray& candidates, juce::Image& out)
+    {
+       #if PLUGIN_HAS_ASSETS
+        for (auto c : candidates)
+            if (plugin::ui::loadImageFromBinaryDataByFilename (c, out))
+                return true;
+       #endif
+        return false;
+    }
+
+    void loadSheetsForPreset (int presetIdx)
+    {
+       #if PLUGIN_HAS_ASSETS
+        juce::Image gImg, mImg;
+
+        // GRASA sheet (por preset)
+        juce::StringArray grasaCands;
+        if (presetIdx == 0) // Vaquero
+        {
+            grasaCands.add ("ibai.png");
+            grasaCands.add ("vaquero.png");
+            grasaCands.add ("vaquero_sheet.png");
+        }
+        else // Mago
+        {
+            grasaCands.add ("mago.png");
+            grasaCands.add ("mago_sheet.png");
+            grasaCands.add ("ibai_mago.png");
+            grasaCands.add ("ibai.png");
+        }
+
+        if (! tryLoadSheet (grasaCands, gImg))
+            plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", gImg);
+
+        // MIX sheet (si existe). Si no, reutiliza el de GRASA.
+        juce::StringArray mixCands;
+        mixCands.add ("mix.png");
+        mixCands.add ("mix_sheet.png");
+
+        if (! tryLoadSheet (mixCands, mImg))
+            mImg = gImg;
+
+        if (gImg.isValid())
+        {
+            const int frames = inferVerticalFrames (gImg);
+            grasaSprite.setSpriteSheet (gImg, frames, 1, frames);
+        }
+
+        if (mImg.isValid())
+        {
+            const int frames = inferVerticalFrames (mImg);
+            mixSprite.setSpriteSheet (mImg, frames, 1, frames);
+        }
+       #else
+        juce::ignoreUnused (presetIdx);
+       #endif
+    }
+
+    void syncSheetsFromParams()
+    {
+        if (pGrasaAtom != nullptr)
+            grasaSprite.setValue01 (pGrasaAtom->load());
+
+        if (pMixAtom != nullptr)
+            mixSprite.setValue01 (pMixAtom->load());
+    }
+
+    static void layoutColumn (juce::Rectangle<int> col, SpriteSlicer& sprite, plugin::ui::LabeledKnob& knob)
+    {
+        const int spriteH = juce::jmin (col.getWidth(), 200);
+        auto top = col.removeFromTop (spriteH);
+        sprite.setBounds (top);
+
+        col.removeFromTop (8);
+
+        const int knobH = juce::jmin (col.getHeight(), 160);
+        knob.setBounds (col.removeFromTop (knobH));
+    }
+
 private:
     YourPluginAudioProcessor& processor;
 
@@ -816,16 +907,26 @@ private:
 
     AnimatedHeader header;
 
-    // ✅ TU SHEET ligado al MIX
-    SpriteSlicer ibaiSprite;
+    // Sheets
+    SpriteSlicer grasaSprite;
+    SpriteSlicer mixSprite;
 
+    // Knobs
+    plugin::ui::LabeledKnob grasaKnob;
     plugin::ui::LabeledKnob mixKnob;
 
+    // Buttons
     juce::TextButton vaqueroBtn;
     juce::TextButton magoBtn;
 
+    // Params
     juce::RangedAudioParameter* preampParam = nullptr;
+    const std::atomic<float>* pGrasaAtom = nullptr;
+    const std::atomic<float>* pMixAtom   = nullptr;
 
+    int lastPresetIdx = -1;
+
+    std::unique_ptr<SliderAttachment> grasaAtt;
     std::unique_ptr<SliderAttachment> mixAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MinimalEditor)
