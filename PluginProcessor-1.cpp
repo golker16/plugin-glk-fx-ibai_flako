@@ -1,9 +1,9 @@
 // PluginProcessor-1.cpp
 #include "PluginProcessor.h"
-#include <cstring> // std::memset, std::memcpy
-#include <mutex>   // std::once_flag, std::call_once
-#include <limits>  // std::numeric_limits
-#include <cmath>   // std::round
+#include <cstring>
+#include <mutex>
+#include <limits>
+#include <cmath>
 
 //------------------------------------------------------------------------------
 // Si CMake no define PLUGIN_HAS_ASSETS por alguna razón, no rompas el build:
@@ -16,7 +16,7 @@
 #endif
 
 //------------------------------------------------------------------------------
-// Fuente embebida en assets/ (TTF/OTF) -> Typeface global (sin setTypefacePtr)
+// Fuente embebida en assets/ (TTF/OTF) -> Typeface global
 #ifndef PLUGIN_HAS_FONT
  #define PLUGIN_HAS_FONT 0
 #endif
@@ -49,7 +49,6 @@ static juce::String sanitizeBinaryDataName (juce::String s)
             out += "_";
     }
 
-    // JUCE a veces prefija '_' si el nombre no puede ser un identificador C++
     if (out.isNotEmpty() && ! (juce::CharacterFunctions::isLetter (out[0]) || out[0] == '_'))
         out = "_" + out;
 
@@ -58,13 +57,11 @@ static juce::String sanitizeBinaryDataName (juce::String s)
 
 static juce::StringArray makeBinaryDataNameCandidates (juce::String fileName)
 {
-    // fileName: solo nombre (ej. "MiFuente.ttf")
     fileName = fileName.trim();
 
     juce::StringArray cands;
     const auto base = sanitizeBinaryDataName (fileName);
 
-    // variantes comunes (case + prefijos)
     cands.addIfNotAlreadyThere (base);
     cands.addIfNotAlreadyThere (base.toLowerCase());
     cands.addIfNotAlreadyThere (base.toUpperCase());
@@ -75,8 +72,6 @@ static juce::StringArray makeBinaryDataNameCandidates (juce::String fileName)
     cands.addIfNotAlreadyThere ("f_" + base);
     cands.addIfNotAlreadyThere ("f_" + base.toLowerCase());
 
-    // --- variantes comunes cuando CMake/JUCE incluye el path/carpeta en el nombre ---
-    // ej: assets/header_sheet.png  -> assets_header_sheet_png
     const auto assetsSlash = sanitizeBinaryDataName ("assets/" + fileName);
     const auto assetsUnd   = sanitizeBinaryDataName ("assets_" + fileName);
 
@@ -119,13 +114,9 @@ juce::Typeface::Ptr getEmbeddedPluginTypeface()
             }
         }
 
-        // ---------------------------------------------------------------------
-        // (E) Fallback robusto: escanear BinaryData::namedResourceList
-        //     para sobrevivir a cambios de "sanitizado" / prefijos de CMake/JUCE.
-        // ---------------------------------------------------------------------
         if (tf == nullptr)
         {
-            const auto base = sanitizeBinaryDataName (fontFile); // "MiFuente_ttf" etc
+            const auto base = sanitizeBinaryDataName (fontFile);
 
             for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
             {
@@ -150,7 +141,6 @@ juce::Typeface::Ptr getEmbeddedPluginTypeface()
 }
 
 #if PLUGIN_HAS_ASSETS
-
 // ✅ Mejorado: carga por filename con candidatos + fallback genérico por "base name"
 static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, juce::Image& outImage)
 {
@@ -159,7 +149,6 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
     const void* data = nullptr;
     int dataSize = 0;
 
-    // 1) intento por candidatos (incluye assets_ / assets/)
     {
         const auto candidates = makeBinaryDataNameCandidates (wantedFile);
         for (auto name : candidates)
@@ -169,10 +158,9 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
         }
     }
 
-    // 2) fallback robusto: escanear lista y matchear por base + extensión
     if (data == nullptr || dataSize <= 0)
     {
-        const auto base = sanitizeBinaryDataName (wantedFile); // ej: "ibai_png"
+        const auto base = sanitizeBinaryDataName (wantedFile);
         const bool wantPng = wantedFile.endsWithIgnoreCase (".png");
 
         for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
@@ -181,30 +169,9 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
 
             const bool extOk =
                 (wantPng && resName.endsWithIgnoreCase ("_png")) ||
-                (!wantPng); // por si luego quisieras jpg, etc.
+                (!wantPng);
 
             if (extOk && resName.containsIgnoreCase (base))
-            {
-                int sz = 0;
-                if (auto* d = BinaryData::getNamedResource (resName.toRawUTF8(), sz))
-                {
-                    data = d;
-                    dataSize = sz;
-                    break;
-                }
-            }
-        }
-    }
-
-    // 3) (mantengo tu fallback anterior para header_sheet por compat, aunque ya no debería hacer falta)
-    if (data == nullptr || dataSize <= 0)
-    {
-        for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
-        {
-            const juce::String resName (BinaryData::namedResourceList[i]);
-
-            // buscamos algo que contenga "header_sheet" y sea png
-            if (resName.containsIgnoreCase ("header_sheet") && resName.endsWithIgnoreCase ("_png"))
             {
                 int sz = 0;
                 if (auto* d = BinaryData::getNamedResource (resName.toRawUTF8(), sz))
@@ -228,61 +195,6 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
    #endif
     return false;
 }
-
-// ✅ inferSpriteGrid robusta con aspectPenalty
-static std::pair<int, int> inferSpriteGrid (const juce::Image& sheet, int totalFrames)
-{
-    const int W = sheet.getWidth();
-    const int H = sheet.getHeight();
-
-    auto scoreGrid = [&] (int cols, int rows) -> long long
-    {
-        cols = juce::jmax (1, cols);
-        rows = juce::jmax (1, rows);
-
-        const int fwInt = W / cols;
-        const int fhInt = H / rows;
-
-        if (fwInt <= 0 || fhInt <= 0)
-            return std::numeric_limits<long long>::max();
-
-        const int rem = (W % cols) + (H % rows); // 0 = divisiones perfectas
-
-        const float fw = (float) W / (float) cols;
-        const float fh = (float) H / (float) rows;
-        const float ar = (fh > 0.0001f ? fw / fh : 1.0f);
-
-        // Area grande preferida
-        const long long area = (long long) (fw * fh);
-
-        // Penaliza aspectos “absurdos”
-        long long aspectPenalty = 0;
-        if (ar < 0.25f)  aspectPenalty += (long long) ((0.25f - ar) * 1.0e12f);
-        if (ar > 40.0f)  aspectPenalty += (long long) ((ar - 40.0f) * 1.0e10f);
-
-        return (long long) rem * 1000000LL - area + aspectPenalty;
-    };
-
-    long long bestScore = std::numeric_limits<long long>::max();
-    int bestCols = 1;
-    int bestRows = juce::jmax (1, totalFrames);
-
-    for (int cols = 1; cols <= totalFrames; ++cols)
-    {
-        const int rows = (totalFrames + cols - 1) / cols; // ceil
-        const long long s = scoreGrid (cols, rows);
-
-        if (s < bestScore)
-        {
-            bestScore = s;
-            bestCols = cols;
-            bestRows = rows;
-        }
-    }
-
-    return { bestCols, bestRows };
-}
-
 #endif // PLUGIN_HAS_ASSETS
 
 }} // namespace plugin::ui
@@ -293,7 +205,7 @@ static std::pair<int, int> inferSpriteGrid (const juce::Image& sheet, int totalF
 namespace
 {
 //------------------------------------------------------------------------------
-// Per-knob LookAndFeel: usa colours del Slider para (vacío/lleno)
+// Per-knob LookAndFeel
 struct KnobLNF : public juce::LookAndFeel_V4
 {
 public:
@@ -312,7 +224,6 @@ public:
         setColour (juce::PopupMenu::highlightedTextColourId,       juce::Colours::white);
     }
 
-    // (D) ✅ Forzar typeface desde el LookAndFeel (robusto)
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
     {
         if (typeface != nullptr)
@@ -321,7 +232,6 @@ public:
         return juce::LookAndFeel_V4::getTypefaceForFont (f);
     }
 
-    // ✅ ComboBox: opción seleccionada -25% (0.75x)
     juce::Font getComboBoxFont (juce::ComboBox& box) override
     {
         auto f = juce::LookAndFeel_V4::getComboBoxFont (box);
@@ -329,7 +239,6 @@ public:
         return f;
     }
 
-    // ✅ PopupMenu: opciones -25% (0.75x)
     juce::Font getPopupMenuFont() override
     {
         auto f = juce::LookAndFeel_V4::getPopupMenuFont();
@@ -390,7 +299,6 @@ public:
 
         const float thickness = juce::jmax (2.0f, baseRadius * 0.12f);
 
-        // fondo
         juce::Path bgArc;
         bgArc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
                              rotaryStartAngle, rotaryEndAngle, true);
@@ -400,7 +308,6 @@ public:
                                                    juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
 
-        // ---------- (C) NUEVO: valueArc bipolar desde el centro con color por lado ----------
         const bool bipolar = (bool) slider.getProperties().getWithDefault ("bipolar", false);
         const float midAngle = rotaryStartAngle + 0.5f * (rotaryEndAngle - rotaryStartAngle);
 
@@ -415,18 +322,17 @@ public:
                 const int c = (int) slider.getProperties().getWithDefault ("bipolarFillRight", (int) fillCol.getARGB());
                 useFill = juce::Colour ((juce::uint32) c);
                 a0 = midAngle;
-                a1 = angle;      // centro -> derecha
+                a1 = angle;
             }
             else
             {
                 const int c = (int) slider.getProperties().getWithDefault ("bipolarFillLeft", (int) fillCol.getARGB());
                 useFill = juce::Colour ((juce::uint32) c);
                 a0 = angle;
-                a1 = midAngle;   // izquierda -> centro
+                a1 = midAngle;
             }
         }
 
-        // Dibuja el arco del valor
         juce::Path valueArc;
         valueArc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, a0, a1, true);
 
@@ -486,7 +392,6 @@ public:
     }
 
     void stop() { stopTimer(); }
-
     float getFrameAspect() const noexcept { return frameAspect; }
 
     void paint (juce::Graphics& g) override
@@ -498,7 +403,6 @@ public:
 
         const int col = frameIndex % cols;
         const int row = frameIndex / cols;
-
         if (row >= rowsCount)
             return;
 
@@ -524,7 +428,6 @@ public:
         const float sw    = juce::jmax (1.0f, frameWf - 2.0f * bleed);
         const float sh    = juce::jmax (1.0f, frameHf - 2.0f * bleed);
 
-        // usar overload clásico (src/dst en int), portable en todas las JUCE
         const int dxI = juce::roundToInt (dx);
         const int dyI = juce::roundToInt (dy);
         const int dwI = juce::jmax (1, juce::roundToInt (dw));
@@ -567,8 +470,7 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// (A) ✅ SpriteSlicer: muestra 1 frame del sheet según value01 (0..1)
-//     Regla: 1.0 -> frame 0, 0.0 -> frame (numFrames-1)
+// SpriteSlicer: muestra 1 frame del sheet según value01 (0..1)
 class SpriteSlicer final : public juce::Component
 {
 public:
@@ -596,7 +498,6 @@ public:
 
         frameAspect = frameWf / frameHf;
 
-        // Default a 100% -> primer frame
         setValue01 (1.0f);
     }
 
@@ -604,7 +505,6 @@ public:
     {
         value01 = juce::jlimit (0.0f, 1.0f, v);
 
-        // (C) ✅ Mapeo: 1.0 -> frame 0, 0.0 -> frame last
         const int last = juce::jmax (0, numFrames - 1);
         frameIndex = juce::jlimit (0, last,
                                    (int) std::round ((1.0f - value01) * (float) last));
@@ -623,7 +523,6 @@ public:
 
         const int col = frameIndex % cols;
         const int row = frameIndex / cols;
-
         if (row >= rowsCount)
             return;
 
@@ -633,7 +532,6 @@ public:
         auto b = getLocalBounds().toFloat();
         const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
 
-        // Fill "protagónico": lo más grande posible manteniendo aspect
         float dw = b.getWidth();
         float dh = dw / ar;
 
@@ -685,19 +583,17 @@ private:
 };
 
 //------------------------------------------------------------------------------
-class MinimalEditor final : public juce::AudioProcessorEditor,
-                            private juce::Timer
+class MinimalEditor final : public juce::AudioProcessorEditor
 {
 public:
     explicit MinimalEditor (YourPluginAudioProcessor& proc)
         : juce::AudioProcessorEditor (&proc)
         , processor (proc)
-        , driveKnob  ("Tone 1")   // ✅ Antes: "Drive" / luego "Tone 2"
-        , toneKnob   ("Tone 2")   // ✅ Bright/Dark
-        , mixKnob    ("Mix")
-        , outputKnob ("Output")
+        , driveKnob ("Tone 1")
+        , toneKnob  ("Tone 2")
+        , mixKnob   ("Mix")
     {
-        // ✅ CAMBIO: LookAndFeel default global SOLO mientras el editor vive
+        // Default LNF global mientras viva el editor
         if (auto* current = &juce::LookAndFeel::getDefaultLookAndFeel();
             current != &globalFontLnf)
         {
@@ -705,16 +601,12 @@ public:
             juce::LookAndFeel::setDefaultLookAndFeel (&globalFontLnf);
         }
 
-        // ✅ Aplica mi_fuente.ttf (assets) a TODO el UI heredado de este editor
         setLookAndFeel (&knobLNF);
 
-        // Look & Feel knobs
-        driveKnob .slider.setLookAndFeel (&knobLNF);
-        toneKnob  .slider.setLookAndFeel (&knobLNF);
-        mixKnob   .slider.setLookAndFeel (&knobLNF);
-        outputKnob.slider.setLookAndFeel (&knobLNF);
+        driveKnob.slider.setLookAndFeel (&knobLNF);
+        toneKnob .slider.setLookAndFeel (&knobLNF);
+        mixKnob  .slider.setLookAndFeel (&knobLNF);
 
-        // (B) ✅ Marcar sliders como bipolares + colores izquierda/derecha
         auto setBipolar = [] (juce::Slider& s, juce::Colour left, juce::Colour right)
         {
             s.getProperties().set ("bipolar", true);
@@ -722,75 +614,60 @@ public:
             s.getProperties().set ("bipolarFillRight", (int) right.getARGB());
         };
 
-        // Tone 1: izquierda agresivo (#6763FD) | derecha suavecito/relajado (#62D384)
         setBipolar (driveKnob.slider,
-                    juce::Colour::fromString ("FF6763FD"), // izquierda  #6763FD  (agresivo)
-                    juce::Colour::fromString ("FF62D384"));// derecha    #62D384  (suavecito)
+                    juce::Colour::fromString ("FF6763FD"),
+                    juce::Colour::fromString ("FF62D384"));
 
-        // Tone 2: izquierda dark (#CC66FF), derecha bright (#F9FF34)
         setBipolar (toneKnob.slider,
-                    juce::Colour::fromString ("FFCC66FF"), // izquierda  #CC66FF (dark)
-                    juce::Colour::fromString ("FFF9FF34"));// derecha    #F9FF34 (bright)
+                    juce::Colour::fromString ("FFCC66FF"),
+                    juce::Colour::fromString ("FFF9FF34"));
 
-        // Colores base (outline neutro)
         driveKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF3A3A3A"));
-        driveKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF")); // fallback
+        driveKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
 
         toneKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF3A3A3A"));
-        toneKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF")); // fallback
+        toneKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
 
         mixKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
         mixKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
 
-        // Output knob (paleta neutra)
-        outputKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF3A3A3A"));
-        outputKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFD0D0D0"));
+        driveKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        toneKnob .label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        mixKnob  .label.setFont (juce::Font (juce::FontOptions (11.0f)));
 
-        // Fonts/labels (usar FontOptions)
-        driveKnob .label.setFont (juce::Font (juce::FontOptions (11.0f)));
-        toneKnob  .label.setFont (juce::Font (juce::FontOptions (11.0f)));
-        mixKnob   .label.setFont (juce::Font (juce::FontOptions (11.0f)));
-        outputKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
-
-        driveKnob .label.setLookAndFeel (&knobLNF);
-        toneKnob  .label.setLookAndFeel (&knobLNF);
-        mixKnob   .label.setLookAndFeel (&knobLNF);
-        outputKnob.label.setLookAndFeel (&knobLNF);
+        driveKnob.label.setLookAndFeel (&knobLNF);
+        toneKnob .label.setLookAndFeel (&knobLNF);
+        mixKnob  .label.setLookAndFeel (&knobLNF);
 
         addAndMakeVisible (driveKnob);
         addAndMakeVisible (toneKnob);
         addAndMakeVisible (mixKnob);
-        addAndMakeVisible (outputKnob);
 
         addAndMakeVisible (header);
 
        #if PLUGIN_HAS_ASSETS
         {
             juce::Image sheet;
-
             if (plugin::ui::loadImageFromBinaryDataByFilename ("header_sheet.png", sheet))
             {
                 const int totalFrames = 45;
                 const int cols = 1;
                 const int rows = totalFrames;
-
                 header.setSpriteSheet (sheet, totalFrames, 3, cols, rows);
             }
         }
        #endif
 
-        // ---------------------------------------------------------
-        // (A)(B)(E) ✅ IBai SpriteSlicer + Slider (slicer)
+        // IBai sprite + slider
         addAndMakeVisible (ibaiSprite);
         addAndMakeVisible (ibaiSlider);
 
         ibaiSlider.setSliderStyle (juce::Slider::LinearHorizontal);
         ibaiSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         ibaiSlider.setRange (0.0, 1.0, 0.0);
-        ibaiSlider.setValue (1.0, juce::dontSendNotification); // default 100%
+        ibaiSlider.setValue (1.0, juce::dontSendNotification);
         ibaiSlider.setDoubleClickReturnValue (true, 1.0);
 
-        // colores simples (puedes ajustar luego)
         ibaiSlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("FF2A2A2A"));
         ibaiSlider.setColour (juce::Slider::thumbColourId, juce::Colour::fromString ("FFFFFFFF"));
 
@@ -804,38 +681,18 @@ public:
             juce::Image ibaiSheet;
             if (plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", ibaiSheet))
             {
-                // PNG total: 400x17600, 44 frames verticales -> 1 col, 44 rows
-                ibaiSprite.setSpriteSheet (ibaiSheet, /*frames=*/44, /*columns=*/1, /*rows=*/44);
-                ibaiSprite.setValue01 (1.0f); // asegura frame 0
+                ibaiSprite.setSpriteSheet (ibaiSheet, 44, 1, 44);
+                ibaiSprite.setValue01 (1.0f);
             }
         }
+
+        // PNG label opcional para MIX
+        mixKnob.setLabelImage (juce::ImageCache::getFromMemory (BinaryData::mix_png, BinaryData::mix_pngSize));
        #endif
 
-       #if PLUGIN_HAS_ASSETS
-        // Labels PNG: mantenemos MIX. Para Tone 2 quitamos el PNG fijo para que se lea el texto correcto.
-        // (Antes: toneKnob.setLabelImage(tone_png) -> ahora NO)
-        mixKnob  .setLabelImage (juce::ImageCache::getFromMemory (BinaryData::mix_png,   BinaryData::mix_pngSize));
-
-        // Slots
-        driveKnob.setLabelSlotHeights (20, 14); // texto OK
-        toneKnob .setLabelSlotHeights (20, 14); // texto OK (Tone 2)
-        mixKnob  .setLabelSlotHeights (12, 14);
-
-        // (C) ✅ Output PNGs (on/off) - nombre correcto
-        plugin::ui::loadImageFromBinaryDataByFilename ("output_on.png",  outputLabelOn);
-        plugin::ui::loadImageFromBinaryDataByFilename ("output_off.png", outputLabelOff);
-
-        if (outputLabelOn.isValid())
-            outputKnob.setLabelImage (outputLabelOn);
-
-        // "igual que los otros knobs PNG"
-        outputKnob.setLabelSlotHeights (12, 14);
-       #else
-        // Sin assets: al menos conserva los slots para texto
         driveKnob.setLabelSlotHeights (20, 14);
         toneKnob .setLabelSlotHeights (20, 14);
-        outputKnob.setLabelSlotHeights (12, 14);
-       #endif
+        mixKnob  .setLabelSlotHeights (12, 14);
 
         // Preamp
         preampBox.setJustificationType (juce::Justification::centredLeft);
@@ -850,76 +707,34 @@ public:
 
         addAndMakeVisible (preampBox);
 
-        // Oversampling
-        osBox.setJustificationType (juce::Justification::centredLeft);
-        osBox.setLookAndFeel (&knobLNF);
-        osBox.addItem ("x1", 1);
-        osBox.addItem ("x2", 2);
-        osBox.addItem ("x4", 3);
-        osBox.addItem ("x8", 4);
-        addAndMakeVisible (osBox);
+        // Attachments
+        driveAtt  = std::make_unique<SliderAttachment>   (processor.apvts, "drive",  driveKnob.slider);
+        toneAtt   = std::make_unique<SliderAttachment>   (processor.apvts, "tone",   toneKnob.slider);
+        mixAtt    = std::make_unique<SliderAttachment>   (processor.apvts, "mix",    mixKnob.slider);
+        preampAtt = std::make_unique<ComboBoxAttachment> (processor.apvts, "preamp", preampBox);
 
-        // ✅ AutoGain: ToggleButton SOLO tick + Label aparte
-        autoGainButton.setButtonText ("");
-        addAndMakeVisible (autoGainButton);
-
-        autoGainLabel.setText ("AutoGain", juce::dontSendNotification);
-        autoGainLabel.setJustificationType (juce::Justification::centredLeft);
-        autoGainLabel.setInterceptsMouseClicks (false, false);
-        autoGainLabel.setLookAndFeel (&knobLNF);
-        autoGainLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-
-        // (A) ✅ AutoGain 15% más chico (sobre el tamaño actual 1.5x)
-        autoGainLabel.setFont (juce::Font (juce::FontOptions (11.0f * 1.5f * 0.85f)));
-
-        addAndMakeVisible (autoGainLabel);
-
-        // Attachments (IDs se mantienen: "drive" ahora es Tone 1, "tone" ahora es Tone 2)
-        driveAtt   = std::make_unique<SliderAttachment>   (processor.apvts, "drive",  driveKnob.slider);
-        toneAtt    = std::make_unique<SliderAttachment>   (processor.apvts, "tone",   toneKnob.slider);
-        mixAtt     = std::make_unique<SliderAttachment>   (processor.apvts, "mix",    mixKnob.slider);
-        outputAtt  = std::make_unique<SliderAttachment>   (processor.apvts, "output", outputKnob.slider);
-
-        preampAtt  = std::make_unique<ComboBoxAttachment> (processor.apvts, "preamp", preampBox);
-        osAtt      = std::make_unique<ComboBoxAttachment> (processor.apvts, "os",     osBox);
-
-        autoGainAtt = std::make_unique<ButtonAttachment>  (processor.apvts, "autogain", autoGainButton);
-
-        // Cache param ptr para enable/disable del output knob
-        autoGainParam = processor.apvts.getRawParameterValue ("autogain");
-
-        startTimerHz (30);
-        timerCallback(); // aplica estado inicial (incluye PNG/enable)
-
-        // (D) ✅ Aumentar tamaño para que el sprite sea PROTAGÓNICO + slider debajo
+        // ✅ Tamaño base (knobs visibles siempre por layout)
         setSize (620, 980);
     }
 
     ~MinimalEditor() override
     {
-        stopTimer();
         header.stop();
 
-        // ✅ CAMBIO: Restaura el LookAndFeel global del host
         if (previousDefaultLnf != nullptr)
             juce::LookAndFeel::setDefaultLookAndFeel (previousDefaultLnf);
 
         setLookAndFeel (nullptr);
 
         preampBox.setLookAndFeel (nullptr);
-        osBox.setLookAndFeel (nullptr);
 
-        autoGainLabel.setLookAndFeel (nullptr);
+        driveKnob.label.setLookAndFeel (nullptr);
+        toneKnob .label.setLookAndFeel (nullptr);
+        mixKnob  .label.setLookAndFeel (nullptr);
 
-        driveKnob .label.setLookAndFeel (nullptr);
-        toneKnob  .label.setLookAndFeel (nullptr);
-        mixKnob   .label.setLookAndFeel (nullptr);
-        outputKnob.label.setLookAndFeel (nullptr);
-
-        driveKnob .slider.setLookAndFeel (nullptr);
-        toneKnob  .slider.setLookAndFeel (nullptr);
-        mixKnob   .slider.setLookAndFeel (nullptr);
-        outputKnob.slider.setLookAndFeel (nullptr);
+        driveKnob.slider.setLookAndFeel (nullptr);
+        toneKnob .slider.setLookAndFeel (nullptr);
+        mixKnob  .slider.setLookAndFeel (nullptr);
     }
 
     void paint (juce::Graphics& g) override
@@ -927,185 +742,105 @@ public:
         g.fillAll (juce::Colours::black);
     }
 
+    // ✅ NUEVO layout robusto:
+    // Header
+    // Fila de 3 knobs grandes (Tone1/Tone2/Mix)  -> SIEMPRE visible
+    // Hero (sprite + slider)
+    // Preamp abajo
     void resized() override
     {
         auto area = getLocalBounds().reduced (24);
 
-        // -------------------------
         // HEADER
         int headerH = 72;
         const float har = header.getFrameAspect();
         if (har > 0.01f)
         {
             headerH = juce::roundToInt ((float) area.getWidth() / har);
-            // ✅ un poco más bajo para darle más protagonismo al IBai
             headerH = juce::jlimit (48, 120, headerH);
         }
 
         auto headerArea = area.removeFromTop (headerH).reduced (6, 6);
         header.setBounds (headerArea);
 
-        area.removeFromTop (12);
+        area.removeFromTop (14);
 
-        // -------------------------
-        // (D) ✅ IBai Sprite + Slider debajo (HERO grande)
-        // Queremos que el sprite sea el protagonista: casi todo el ancho y un bloque alto dedicado.
-        const int sliderH    = 40;
+        // KNOB ROW (3)
+        const int knobRowH = 220; // ✅ fijo para que no “desaparezcan”
+        auto knobRow = area.removeFromTop (juce::jmin (knobRowH, area.getHeight())).reduced (0, 4);
+
+        const int gap = 12;
+        auto colW = (knobRow.getWidth() - 2 * gap) / 3;
+
+        auto c1 = knobRow.removeFromLeft (colW);
+        knobRow.removeFromLeft (gap);
+        auto c2 = knobRow.removeFromLeft (colW);
+        knobRow.removeFromLeft (gap);
+        auto c3 = knobRow;
+
+        driveKnob.setBounds (c1.reduced (4, 2));
+        toneKnob .setBounds (c2.reduced (4, 2));
+        mixKnob  .setBounds (c3.reduced (4, 2));
+
+        area.removeFromTop (16);
+
+        // PREAMP abajo (reservar)
+        const int preampH = 54;
+        auto preampArea = area.removeFromBottom (juce::jmin (preampH, area.getHeight())).reduced (0, 6);
+        preampBox.setBounds (preampArea);
+
+        area.removeFromBottom (10);
+
+        // HERO (sprite + slider) usa todo lo restante
+        const int sliderH = 40;
         const int sliderPadV = 12;
 
-        // Usa prácticamente todo el ancho disponible (ya viene reducido por 24px de margen)
-        const int spriteW = juce::jmax (200, area.getWidth());
-        const int spriteH = spriteW; // cuadrado (frames 400x400)
+        auto hero = area;
 
-        const int heroExtraV = 10; // aire
-        const int totalHeroH = spriteH + sliderPadV + sliderH + heroExtraV;
+        // sprite cuadrado protagónico
+        const int spriteW = juce::jmax (240, hero.getWidth());
+        const int spriteH = juce::jmin (hero.getHeight() - (sliderPadV + sliderH), spriteW);
 
-        // si no hay altura suficiente, que igualmente ocupe buena parte
-        const int heroH = juce::jlimit (320, area.getHeight(), totalHeroH);
-
-        auto hero = area.removeFromTop (heroH);
-
-        // Sprite
-        auto spriteArea = hero.removeFromTop (juce::jmin (spriteH, hero.getHeight()));
-        spriteArea = spriteArea.withSizeKeepingCentre (spriteW, juce::jmin (spriteH, spriteArea.getHeight()));
+        auto spriteArea = hero.removeFromTop (juce::jmax (120, spriteH));
+        spriteArea = spriteArea.withSizeKeepingCentre (spriteW, spriteArea.getHeight());
         ibaiSprite.setBounds (spriteArea.reduced (0, 2));
 
-        // Slider
         hero.removeFromTop (sliderPadV);
         auto sliderArea = hero.removeFromTop (sliderH);
         ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 560), sliderH));
-
-        area.removeFromTop (18);
-
-        // -------------------------
-        // BOTTOM AREA (2 filas)
-        const int bottomH = 96;
-        auto bottomArea = area.removeFromBottom (juce::jmin (bottomH, area.getHeight()));
-        bottomArea = bottomArea.reduced (0, 6);
-
-        auto preampRow = bottomArea.removeFromTop (juce::jmin (40, bottomArea.getHeight() / 2));
-        bottomArea.removeFromTop (6);
-        auto secondRow = bottomArea;
-
-        preampBox.setBounds (preampRow.reduced (0, 6));
-
-        // secondRow: osBox + autogain
-        const int gap = 8;
-        auto osArea = secondRow.removeFromLeft ((int) juce::roundToInt (secondRow.getWidth() * 0.55f));
-        secondRow.removeFromLeft (gap);
-        auto agArea = secondRow;
-
-        osBox.setBounds (osArea.reduced (0, 6));
-
-        // AutoGain: tick chico + label al lado
-        auto tickArea = agArea.removeFromLeft (26);
-        autoGainButton.setBounds (tickArea.withSizeKeepingCentre (22, 22));
-        autoGainLabel.setBounds (agArea.reduced (0, 6));
-
-        // -------------------------
-        // KNOB AREA (2x2) - queda debajo del bloque protagónico
-        auto knobArea = area;
-        const int kGap = 10;
-
-        // Divide en 2 filas
-        const int rowH = (knobArea.getHeight() - kGap) / 2;
-        auto row1 = knobArea.removeFromTop (rowH);
-        knobArea.removeFromTop (kGap);
-        auto row2 = knobArea;
-
-        // Cada fila en 2 columnas
-        const int colW1 = (row1.getWidth() - kGap) / 2;
-        auto r1c1 = row1.removeFromLeft (colW1);
-        row1.removeFromLeft (kGap);
-        auto r1c2 = row1;
-
-        const int colW2 = (row2.getWidth() - kGap) / 2;
-        auto r2c1 = row2.removeFromLeft (colW2);
-        row2.removeFromLeft (kGap);
-        auto r2c2 = row2;
-
-        driveKnob .setBounds (r1c1.reduced (4, 2));
-        toneKnob  .setBounds (r1c2.reduced (4, 2));
-        mixKnob   .setBounds (r2c1.reduced (4, 2));
-        outputKnob.setBounds (r2c2.reduced (4, 2));
-    }
-
-private:
-    void timerCallback() override
-    {
-        const bool agOn = (autoGainParam != nullptr && autoGainParam->load() >= 0.5f);
-
-        outputKnob.setEnabled (!agOn);
-        outputKnob.setAlpha (agOn ? 0.35f : 1.0f);
-
-        // ✅ Cambiar PNG solo cuando cambia el estado (no 30 veces/seg)
-        if (agOn != lastAgOn)
-        {
-           #if PLUGIN_HAS_ASSETS
-            if (agOn)
-            {
-                if (outputLabelOff.isValid())
-                    outputKnob.setLabelImage (outputLabelOff);
-            }
-            else
-            {
-                if (outputLabelOn.isValid())
-                    outputKnob.setLabelImage (outputLabelOn);
-            }
-           #endif
-            lastAgOn = agOn;
-        }
     }
 
 private:
     using SliderAttachment   = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboBoxAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    using ButtonAttachment   = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     YourPluginAudioProcessor& processor;
 
     KnobLNF knobLNF;
 
-    // ✅ CAMBIO: miembros para LookAndFeel default global (solo durante vida del editor)
     plugin::ui::GlobalFontLookAndFeel globalFontLnf;
     juce::LookAndFeel* previousDefaultLnf = nullptr;
 
     AnimatedHeader header;
 
-    // (A)(B) ✅ Sprite Slicer + Slider
     SpriteSlicer ibaiSprite;
     juce::Slider  ibaiSlider;
 
-    // ✅ "drive" (param) -> Tone 1 ; "tone" (param) -> Tone 2
     plugin::ui::LabeledKnob driveKnob;
     plugin::ui::LabeledKnob toneKnob;
     plugin::ui::LabeledKnob mixKnob;
-    plugin::ui::LabeledKnob outputKnob;
-
-    juce::ToggleButton autoGainButton;
-
-    // ✅ AutoGain texto separado
-    juce::Label autoGainLabel;
 
     juce::ComboBox preampBox;
-    juce::ComboBox osBox;
 
-    std::unique_ptr<SliderAttachment> driveAtt, toneAtt, mixAtt, outputAtt;
-    std::unique_ptr<ComboBoxAttachment> preampAtt, osAtt;
-    std::unique_ptr<ButtonAttachment> autoGainAtt;
-
-    std::atomic<float>* autoGainParam = nullptr;
-
-    // ✅ Output label PNGs y flag de estado
-    juce::Image outputLabelOn, outputLabelOff;
-    bool lastAgOn = false;
+    std::unique_ptr<SliderAttachment> driveAtt, toneAtt, mixAtt;
+    std::unique_ptr<ComboBoxAttachment> preampAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MinimalEditor)
 };
 } // namespace
 
 //==============================================================================
-// Editor factory (vive aquí porque MinimalEditor vive aquí)
+// Editor factory
 juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
