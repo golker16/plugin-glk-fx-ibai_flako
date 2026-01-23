@@ -804,11 +804,12 @@ struct LabeledKnob : juce::Component
         r.removeFromTop (1);
 
         // 3) Mantén tu "baseline" anterior para el knob
-        auto knobBase = r.reduced (16, 14);
+        // ✅ CAMBIO 1: antes r.reduced (16, 14)
+        auto knobBase = r.reduced (8, 8); // ✅ más espacio para knob (antes recortaba mucho)
 
-        // 4) ...y recién ahí lo hacemos 25% más chico (0.75x)
+        // 4) ✅ CAMBIO 2: quitar el 0.75x (antes baseSide * 0.75f)
         const int baseSide = juce::jmin (knobBase.getWidth(), knobBase.getHeight());
-        const int side     = juce::jmax (10, juce::roundToInt (baseSide * 0.75f));
+        const int side     = juce::jmax (10, baseSide); // ✅ knob ocupa todo el knobBase
 
         // 5) Alineación: centrado en X y "pegado arriba" dentro de knobBase
         auto knobBounds = juce::Rectangle<int> (0, 0, side, side)
