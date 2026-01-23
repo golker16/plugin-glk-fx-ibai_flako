@@ -891,8 +891,8 @@ public:
         startTimerHz (30);
         timerCallback(); // aplica estado inicial (incluye PNG/enable)
 
-        // (D) ✅ Aumentar tamaño para que el sprite sea protagónico + slider debajo
-        setSize (520, 860);
+        // (D) ✅ Aumentar tamaño para que el sprite sea PROTAGÓNICO + slider debajo
+        setSize (620, 980);
     }
 
     ~MinimalEditor() override
@@ -938,7 +938,8 @@ public:
         if (har > 0.01f)
         {
             headerH = juce::roundToInt ((float) area.getWidth() / har);
-            headerH = juce::jlimit (56, 160, headerH);
+            // ✅ un poco más bajo para darle más protagonismo al IBai
+            headerH = juce::jlimit (48, 120, headerH);
         }
 
         auto headerArea = area.removeFromTop (headerH).reduced (6, 6);
@@ -947,26 +948,34 @@ public:
         area.removeFromTop (12);
 
         // -------------------------
-        // (D) ✅ IBai Sprite + Slider debajo (centrado y protagónico)
-        // Reserva un bloque grande arriba del resto
-        const int sliderH = 34;
-        const int sliderPadV = 10;
+        // (D) ✅ IBai Sprite + Slider debajo (HERO grande)
+        // Queremos que el sprite sea el protagonista: casi todo el ancho y un bloque alto dedicado.
+        const int sliderH    = 40;
+        const int sliderPadV = 12;
 
-        // El sprite es cuadrado (frame 400x400), pero lo escalamos a ancho disponible.
-        const int maxSpriteW = juce::jmin (area.getWidth(), 440); // protagónico, pero con margen
-        const int spriteH = maxSpriteW; // cuadrado
-        const int totalSpriteBlockH = spriteH + sliderPadV + sliderH;
+        // Usa prácticamente todo el ancho disponible (ya viene reducido por 24px de margen)
+        const int spriteW = juce::jmax (200, area.getWidth());
+        const int spriteH = spriteW; // cuadrado (frames 400x400)
 
-        auto spriteBlock = area.removeFromTop (juce::jmin (totalSpriteBlockH, area.getHeight())).reduced (0, 4);
+        const int heroExtraV = 10; // aire
+        const int totalHeroH = spriteH + sliderPadV + sliderH + heroExtraV;
 
-        auto spriteArea = spriteBlock.removeFromTop (juce::jmin (spriteH, spriteBlock.getHeight())).withSizeKeepingCentre (maxSpriteW, juce::jmin (spriteH, spriteBlock.getHeight()));
-        spriteBlock.removeFromTop (sliderPadV);
-        auto sliderArea = spriteBlock.removeFromTop (sliderH);
+        // si no hay altura suficiente, que igualmente ocupe buena parte
+        const int heroH = juce::jlimit (320, area.getHeight(), totalHeroH);
 
-        ibaiSprite.setBounds (spriteArea);
-        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 420), sliderH));
+        auto hero = area.removeFromTop (heroH);
 
-        area.removeFromTop (14);
+        // Sprite
+        auto spriteArea = hero.removeFromTop (juce::jmin (spriteH, hero.getHeight()));
+        spriteArea = spriteArea.withSizeKeepingCentre (spriteW, juce::jmin (spriteH, spriteArea.getHeight()));
+        ibaiSprite.setBounds (spriteArea.reduced (0, 2));
+
+        // Slider
+        hero.removeFromTop (sliderPadV);
+        auto sliderArea = hero.removeFromTop (sliderH);
+        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 560), sliderH));
+
+        area.removeFromTop (18);
 
         // -------------------------
         // BOTTOM AREA (2 filas)
@@ -1101,8 +1110,6 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
-
-
 
 
 
