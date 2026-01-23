@@ -387,7 +387,6 @@ public:
 
         frameAspect = frameWf / frameHf;
 
-        // ✅ IMPLEMENTACIÓN PEDIDA: no “animar” si es 1 frame
         if (numFrames > 1)
             startTimerHz (juce::jmax (1, fps));
         else
@@ -588,7 +587,7 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// ✅ REEMPLAZO COMPLETO: UI minimalista (solo Mix + 2 botones Vaquero/Mago)
+// ✅ UI: Mix + 2 botones + tu sheet ibai.png (44 frames vertical) ligado al Mix
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -621,6 +620,7 @@ public:
 
         addAndMakeVisible (mixKnob);
 
+        // --- HEADER (si existe) ---
         addAndMakeVisible (header);
 
        #if PLUGIN_HAS_ASSETS
@@ -630,6 +630,32 @@ public:
                 header.setSpriteSheet (sheet, 1, 1, 1, 1);
         }
        #endif
+
+        // --- TU SHEET ibai.png (44 frames vertical 200x8800) ---
+        addAndMakeVisible (ibaiSprite);
+        ibaiSprite.setInterceptsMouseClicks (false, false);
+
+       #if PLUGIN_HAS_ASSETS
+        {
+            juce::Image ibai;
+            if (plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", ibai))
+            {
+                // 44 frames, 1 columna, 44 filas (vertical)
+                ibaiSprite.setSpriteSheet (ibai, 44, 1, 44);
+
+                // Inicializa según valor actual del slider (por si el host setea al abrir)
+                const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
+                ibaiSprite.setValue01 (v01);
+            }
+        }
+       #endif
+
+        // Cada vez que se mueva MIX, mueves el sprite
+        mixKnob.slider.onValueChange = [this]
+        {
+            const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
+            ibaiSprite.setValue01 (v01);
+        };
 
         vaqueroBtn.setButtonText ("Vaquero");
         magoBtn.setButtonText ("Mago");
@@ -699,10 +725,18 @@ public:
         header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
         area.removeFromTop (10);
 
-        const int knobH = 170;
-        auto knobArea = area.removeFromTop (juce::jmin (knobH, area.getHeight()));
-        mixKnob.setBounds (knobArea.withSizeKeepingCentre (juce::jmin (240, knobArea.getWidth()),
-                                                          juce::jmin (170, knobArea.getHeight())));
+        // Zona principal (sprite + knob)
+        const int mainH = 190;
+        auto main = area.removeFromTop (juce::jmin (mainH, area.getHeight()));
+
+        // Sprite a la izquierda, knob centrado/derecha
+        const int spriteW = 140; // (frame es 200x200) lo escalamos
+        auto leftCol = main.removeFromLeft (spriteW);
+        ibaiSprite.setBounds (leftCol.withSizeKeepingCentre (spriteW, spriteW));
+
+        // Knob ocupa el resto
+        mixKnob.setBounds (main.withSizeKeepingCentre (juce::jmin (240, main.getWidth()),
+                                                      juce::jmin (170, main.getHeight())));
 
         area.removeFromTop (10);
 
@@ -719,7 +753,14 @@ public:
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
 
-    void timerCallback() override { syncButtonsFromParam(); }
+    void timerCallback() override
+    {
+        syncButtonsFromParam();
+
+        // Por si el host automatiza MIX sin tocar la UI: refresca sprite también
+        const float v01 = juce::jlimit (0.0f, 1.0f, (float) mixKnob.slider.getValue());
+        ibaiSprite.setValue01 (v01);
+    }
 
     int getPreampIndex() const
     {
@@ -733,9 +774,7 @@ private:
         return juce::jlimit (0, 1, (int) std::lround (v));
     }
 
-    // ✅ IMPLEMENTACIÓN FINAL (compatible con tu JUCE):
-    // - NO llama a AudioParameterChoice::getNumSteps() (privado en tu versión)
-    // - Usa getNumSteps() y convertTo0to1() desde el tipo base (RangedAudioParameter), que es público.
+    // ✅ compatible con tu JUCE: usa base RangedAudioParameter
     void setPreampIndex (int idx)
     {
         if (preampParam == nullptr)
@@ -776,6 +815,9 @@ private:
     juce::LookAndFeel* previousDefaultLnf = nullptr;
 
     AnimatedHeader header;
+
+    // ✅ TU SHEET ligado al MIX
+    SpriteSlicer ibaiSprite;
 
     plugin::ui::LabeledKnob mixKnob;
 
