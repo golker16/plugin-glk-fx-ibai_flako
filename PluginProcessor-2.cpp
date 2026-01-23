@@ -1,6 +1,9 @@
 // PluginProcessor-2.cpp
 #include "PluginProcessor.h"
-#include <cstring> // std::memset
+#include "PresetRegistry.h" // define plugin::PresetRegistry::items
+#include <cstring>
+#include <cmath>            // std::lround (por seguridad)
+
 
 //==============================================================================
 // Parameters
