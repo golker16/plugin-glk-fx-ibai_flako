@@ -47,6 +47,9 @@ target_sources(PluginSaturador1 PRIVATE
     funciones.h
 )
 
+# ✅ CLAVE: genera JuceHeader.h y ajusta include dirs
+juce_generate_juce_header(PluginSaturador1)
+
 # =========================
 # BinaryData con assets/ibai.png
 # =========================
@@ -65,3 +68,4 @@ target_compile_definitions(PluginSaturador1 PRIVATE
     JUCE_USE_CURL=0
     PLUGIN_HAS_ASSETS=1
 )
+
