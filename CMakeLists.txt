@@ -5,10 +5,28 @@ project(PluginSaturador1 VERSION 0.0.1)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Ajusta esta ruta a tu JUCE
-# O usa add_subdirectory(JUCE) si lo tienes como submódulo.
-add_subdirectory(JUCE)
+# ============================================================
+# JUCE via FetchContent (NO requiere carpeta ./JUCE en el repo)
+# ============================================================
+include(FetchContent)
 
+# Puedes fijar la versión desde CMake:
+#   cmake -S . -B build -DJUCE_TAG=7.0.12
+# Si no defines JUCE_TAG, usa este default.
+set(JUCE_TAG "7.0.12" CACHE STRING "JUCE git tag/commit to fetch")
+
+FetchContent_Declare(
+    juce
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG        ${JUCE_TAG}
+    GIT_SHALLOW    TRUE
+)
+
+FetchContent_MakeAvailable(juce)
+
+# =========================
+# Plugin target
+# =========================
 juce_add_plugin(PluginSaturador1
     COMPANY_NAME "TuEmpresa"
     IS_SYNTH FALSE
@@ -30,7 +48,9 @@ target_sources(PluginSaturador1 PRIVATE
     funciones.h
 )
 
+# =========================
 # BinaryData con assets/ibai.png
+# =========================
 juce_add_binary_data(PluginSaturador1Assets
     SOURCES
         assets/ibai.png
@@ -46,5 +66,3 @@ target_compile_definitions(PluginSaturador1 PRIVATE
     JUCE_USE_CURL=0
     PLUGIN_HAS_ASSETS=1
 )
-
-# Si necesitas warnings/flags extra, agrégalos aquí
