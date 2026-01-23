@@ -588,17 +588,16 @@ private:
 };
 
 //------------------------------------------------------------------------------
-class MinimalEditor final : public juce::AudioProcessorEditor
+// ✅ REEMPLAZO COMPLETO: UI minimalista (solo Mix + 2 botones Vaquero/Mago)
+class MinimalEditor final : public juce::AudioProcessorEditor,
+                            private juce::Timer
 {
 public:
     explicit MinimalEditor (YourPluginAudioProcessor& proc)
         : juce::AudioProcessorEditor (&proc)
         , processor (proc)
-        , driveKnob ("Tone 1")
-        , toneKnob  ("Tone 2")
         , mixKnob   ("Mix")
     {
-        // Default LNF global mientras viva el editor
         if (auto* current = &juce::LookAndFeel::getDefaultLookAndFeel();
             current != &globalFontLnf)
         {
@@ -607,45 +606,19 @@ public:
         }
 
         setLookAndFeel (&knobLNF);
+        mixKnob.slider.setLookAndFeel (&knobLNF);
 
-        driveKnob.slider.setLookAndFeel (&knobLNF);
-        toneKnob .slider.setLookAndFeel (&knobLNF);
-        mixKnob  .slider.setLookAndFeel (&knobLNF);
-
-        auto setBipolar = [] (juce::Slider& s, juce::Colour left, juce::Colour right)
-        {
-            s.getProperties().set ("bipolar", true);
-            s.getProperties().set ("bipolarFillLeft",  (int) left.getARGB());
-            s.getProperties().set ("bipolarFillRight", (int) right.getARGB());
-        };
-
-        setBipolar (driveKnob.slider,
-                    juce::Colour::fromString ("FF6763FD"),
-                    juce::Colour::fromString ("FF62D384"));
-
-        setBipolar (toneKnob.slider,
-                    juce::Colour::fromString ("FFCC66FF"),
-                    juce::Colour::fromString ("FFF9FF34"));
-
-        driveKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF3A3A3A"));
-        driveKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
-
-        toneKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF3A3A3A"));
-        toneKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
+        mixKnob.slider.getProperties().set ("bipolar", true);
+        mixKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
+        mixKnob.slider.getProperties().set ("bipolarFillRight", (int) juce::Colour::fromString ("FF62D384").getARGB());
 
         mixKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
         mixKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
+        mixKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        mixKnob.label.setLookAndFeel (&knobLNF);
 
-        driveKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
-        toneKnob .label.setFont (juce::Font (juce::FontOptions (11.0f)));
-        mixKnob  .label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        mixKnob.slider.setDoubleClickReturnValue (true, 0.5);
 
-        driveKnob.label.setLookAndFeel (&knobLNF);
-        toneKnob .label.setLookAndFeel (&knobLNF);
-        mixKnob  .label.setLookAndFeel (&knobLNF);
-
-        addAndMakeVisible (driveKnob);
-        addAndMakeVisible (toneKnob);
         addAndMakeVisible (mixKnob);
 
         addAndMakeVisible (header);
@@ -653,75 +626,48 @@ public:
        #if PLUGIN_HAS_ASSETS
         {
             juce::Image sheet;
-            // ✅ Header ahora es PNG estático (1 frame)
             if (plugin::ui::loadImageFromBinaryDataByFilename ("header.png", sheet))
-            {
-                header.setSpriteSheet (sheet, /*totalFrames*/ 1, /*fps*/ 1, /*cols*/ 1, /*rows*/ 1);
-            }
+                header.setSpriteSheet (sheet, 1, 1, 1, 1);
         }
        #endif
 
-        // IBai sprite + slider
-        addAndMakeVisible (ibaiSprite);
-        addAndMakeVisible (ibaiSlider);
+        vaqueroBtn.setButtonText ("Vaquero");
+        magoBtn.setButtonText ("Mago");
 
-        ibaiSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-        ibaiSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        ibaiSlider.setRange (0.0, 1.0, 0.0);
-        ibaiSlider.setValue (1.0, juce::dontSendNotification);
-        ibaiSlider.setDoubleClickReturnValue (true, 1.0);
+        vaqueroBtn.setClickingTogglesState (true);
+        magoBtn.setClickingTogglesState (true);
 
-        ibaiSlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("FF2A2A2A"));
-        ibaiSlider.setColour (juce::Slider::thumbColourId, juce::Colour::fromString ("FFFFFFFF"));
+        vaqueroBtn.setRadioGroupId (777);
+        magoBtn.setRadioGroupId (777);
 
-        ibaiSlider.onValueChange = [this]
+        addAndMakeVisible (vaqueroBtn);
+        addAndMakeVisible (magoBtn);
+
+        preampParam = processor.apvts.getParameter ("preamp");
+
+        vaqueroBtn.onClick = [this]
         {
-            ibaiSprite.setValue01 ((float) ibaiSlider.getValue());
+            if (vaqueroBtn.getToggleState())
+                setPreampIndex (0);
         };
 
-       #if PLUGIN_HAS_ASSETS
+        magoBtn.onClick = [this]
         {
-            juce::Image ibaiSheet;
-            if (plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", ibaiSheet))
-            {
-                ibaiSprite.setSpriteSheet (ibaiSheet, 44, 1, 44);
-                ibaiSprite.setValue01 (1.0f);
-            }
-        }
+            if (magoBtn.getToggleState())
+                setPreampIndex (1);
+        };
 
-        // ✅ Quitar el uso de mix.png (no referenciar más ese recurso)
-        // mixKnob.setLabelImage (...);  <-- eliminado
-       #endif
+        mixAtt = std::make_unique<SliderAttachment> (processor.apvts, "mix", mixKnob.slider);
 
-        driveKnob.setLabelSlotHeights (20, 14);
-        toneKnob .setLabelSlotHeights (20, 14);
-        mixKnob  .setLabelSlotHeights (12, 14);
+        syncButtonsFromParam();
+        startTimerHz (20);
 
-        // Preamp
-        preampBox.setJustificationType (juce::Justification::centredLeft);
-        preampBox.setLookAndFeel (&knobLNF);
-
-        int itemId = 1;
-        for (const auto& it : PresetRegistry::items)
-            preampBox.addItem (it.displayName, itemId++);
-
-        if (preampBox.getNumItems() == 0)
-            preampBox.addItem ("(none)", 1);
-
-        addAndMakeVisible (preampBox);
-
-        // Attachments
-        driveAtt  = std::make_unique<SliderAttachment>   (processor.apvts, "drive",  driveKnob.slider);
-        toneAtt   = std::make_unique<SliderAttachment>   (processor.apvts, "tone",   toneKnob.slider);
-        mixAtt    = std::make_unique<SliderAttachment>   (processor.apvts, "mix",    mixKnob.slider);
-        preampAtt = std::make_unique<ComboBoxAttachment> (processor.apvts, "preamp", preampBox);
-
-        // ✅ Tamaño base más compacto
-        setSize (620, 560);
+        setSize (460, 320);
     }
 
     ~MinimalEditor() override
     {
+        stopTimer();
         header.stop();
 
         if (previousDefaultLnf != nullptr)
@@ -729,15 +675,8 @@ public:
 
         setLookAndFeel (nullptr);
 
-        preampBox.setLookAndFeel (nullptr);
-
-        driveKnob.label.setLookAndFeel (nullptr);
-        toneKnob .label.setLookAndFeel (nullptr);
-        mixKnob  .label.setLookAndFeel (nullptr);
-
-        driveKnob.slider.setLookAndFeel (nullptr);
-        toneKnob .slider.setLookAndFeel (nullptr);
-        mixKnob  .slider.setLookAndFeel (nullptr);
+        mixKnob.label.setLookAndFeel (nullptr);
+        mixKnob.slider.setLookAndFeel (nullptr);
     }
 
     void paint (juce::Graphics& g) override
@@ -745,77 +684,87 @@ public:
         g.fillAll (juce::Colours::black);
     }
 
-    // ✅ Layout más compacto:
-    // Header
-    // Fila de 3 knobs
-    // Hero (sprite + slider)
-    // Preamp abajo
     void resized() override
     {
         auto area = getLocalBounds().reduced (16);
 
-        // HEADER
-        int headerH = 64;
+        int headerH = 56;
         const float har = header.getFrameAspect();
         if (har > 0.01f)
         {
             headerH = juce::roundToInt ((float) area.getWidth() / har);
-            headerH = juce::jlimit (40, 96, headerH);
+            headerH = juce::jlimit (40, 80, headerH);
         }
 
-        auto headerArea = area.removeFromTop (headerH).reduced (6, 6);
-        header.setBounds (headerArea);
+        header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
+        area.removeFromTop (10);
 
-        area.removeFromTop (8);
+        const int knobH = 170;
+        auto knobArea = area.removeFromTop (juce::jmin (knobH, area.getHeight()));
+        mixKnob.setBounds (knobArea.withSizeKeepingCentre (juce::jmin (240, knobArea.getWidth()),
+                                                          juce::jmin (170, knobArea.getHeight())));
 
-        // KNOB ROW (3)
-        const int knobRowH = 170;
-        auto knobRow = area.removeFromTop (juce::jmin (knobRowH, area.getHeight())).reduced (0, 4);
+        area.removeFromTop (10);
 
-        const int gap = 12;
-        auto colW = (knobRow.getWidth() - 2 * gap) / 3;
+        const int btnH = 34;
+        auto row = area.removeFromTop (btnH);
 
-        auto c1 = knobRow.removeFromLeft (colW);
-        knobRow.removeFromLeft (gap);
-        auto c2 = knobRow.removeFromLeft (colW);
-        knobRow.removeFromLeft (gap);
-        auto c3 = knobRow;
+        auto left = row.removeFromLeft (row.getWidth() / 2).reduced (4, 0);
+        auto right = row.reduced (4, 0);
 
-        driveKnob.setBounds (c1.reduced (4, 2));
-        toneKnob .setBounds (c2.reduced (4, 2));
-        mixKnob  .setBounds (c3.reduced (4, 2));
-
-        area.removeFromTop (8);
-
-        // PREAMP abajo (reservar)
-        const int preampH = 54;
-        auto preampArea = area.removeFromBottom (juce::jmin (preampH, area.getHeight())).reduced (0, 6);
-        preampBox.setBounds (preampArea);
-
-        area.removeFromBottom (6);
-
-        // HERO (sprite + slider) usa todo lo restante
-        const int sliderH = 34;
-        const int sliderPadV = 8;
-
-        auto hero = area;
-
-        const int spriteW = juce::jmax (200, hero.getWidth());
-        const int spriteH = juce::jmin (hero.getHeight() - (sliderPadV + sliderH), spriteW);
-
-        auto spriteArea = hero.removeFromTop (juce::jmax (120, spriteH));
-        spriteArea = spriteArea.withSizeKeepingCentre (spriteW, spriteArea.getHeight());
-        ibaiSprite.setBounds (spriteArea.reduced (0, 2));
-
-        hero.removeFromTop (sliderPadV);
-        auto sliderArea = hero.removeFromTop (sliderH);
-        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 520), sliderH));
+        vaqueroBtn.setBounds (left);
+        magoBtn.setBounds (right);
     }
 
 private:
-    using SliderAttachment   = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ComboBoxAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
 
+    void timerCallback() override { syncButtonsFromParam(); }
+
+    int getPreampIndex() const
+    {
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
+            return choice->getIndex();
+
+        if (preampParam == nullptr)
+            return 0;
+
+        const float v = preampParam->getValue();
+        return juce::jlimit (0, 1, (int) std::lround (v));
+    }
+
+    void setPreampIndex (int idx)
+    {
+        if (preampParam == nullptr)
+            return;
+
+        int maxIdx = 1;
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
+            maxIdx = juce::jmax (1, choice->getNumChoices() - 1);
+
+        idx = juce::jlimit (0, maxIdx, idx);
+        const float norm = (maxIdx > 0) ? ((float) idx / (float) maxIdx) : 0.0f;
+
+        preampParam->beginChangeGesture();
+        preampParam->setValueNotifyingHost (norm);
+        preampParam->endChangeGesture();
+    }
+
+    void syncButtonsFromParam()
+    {
+        const int idx = getPreampIndex();
+
+        const bool wantVaquero = (idx == 0);
+        const bool wantMago    = (idx == 1);
+
+        if (vaqueroBtn.getToggleState() != wantVaquero)
+            vaqueroBtn.setToggleState (wantVaquero, juce::dontSendNotification);
+
+        if (magoBtn.getToggleState() != wantMago)
+            magoBtn.setToggleState (wantMago, juce::dontSendNotification);
+    }
+
+private:
     YourPluginAudioProcessor& processor;
 
     KnobLNF knobLNF;
@@ -825,20 +774,18 @@ private:
 
     AnimatedHeader header;
 
-    SpriteSlicer ibaiSprite;
-    juce::Slider  ibaiSlider;
-
-    plugin::ui::LabeledKnob driveKnob;
-    plugin::ui::LabeledKnob toneKnob;
     plugin::ui::LabeledKnob mixKnob;
 
-    juce::ComboBox preampBox;
+    juce::TextButton vaqueroBtn;
+    juce::TextButton magoBtn;
 
-    std::unique_ptr<SliderAttachment> driveAtt, toneAtt, mixAtt;
-    std::unique_ptr<ComboBoxAttachment> preampAtt;
+    juce::RangedAudioParameter* preampParam = nullptr;
+
+    std::unique_ptr<SliderAttachment> mixAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MinimalEditor)
 };
+
 } // namespace
 
 //==============================================================================
