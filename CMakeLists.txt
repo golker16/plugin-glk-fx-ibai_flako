@@ -42,7 +42,6 @@ juce_add_plugin(PluginSaturador1
 )
 
 target_sources(PluginSaturador1 PRIVATE
-    PluginProcessor.h
     PluginProcessor-1.cpp
     PluginProcessor-2.cpp
     funciones.h
