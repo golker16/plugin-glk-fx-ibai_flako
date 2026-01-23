@@ -41,7 +41,7 @@ juce_add_plugin(PluginSaturador1
 
   FORMATS VST3
 
-  VST3_CATEGORIES "Fx" "Distortion"
+  VST3_CATEGORIES "Fx" "EQ"
 
   IS_SYNTH FALSE
   IS_MIDI_EFFECT FALSE
