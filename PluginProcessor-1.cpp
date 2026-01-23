@@ -387,11 +387,11 @@ public:
 
         frameAspect = frameWf / frameHf;
 
-        // ✅ Si es 1 frame, no hace falta timer
-        if (numFrames <= 1)
-            stopTimer();
-        else
+        // ✅ IMPLEMENTACIÓN PEDIDA: no “animar” si es 1 frame
+        if (numFrames > 1)
             startTimerHz (juce::jmax (1, fps));
+        else
+            stopTimer();
 
         repaint();
     }
@@ -847,6 +847,7 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
+
 
 
 
