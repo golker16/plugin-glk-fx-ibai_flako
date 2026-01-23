@@ -417,31 +417,28 @@ public:
         auto b = getLocalBounds().toFloat();
         const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
 
+        // ✅ COVER (no deja franjas negras)
         float dw = b.getWidth();
         float dh = dw / ar;
 
-        if (dh > b.getHeight())
+        // si falta altura, escalamos hasta cubrir altura
+        if (dh < b.getHeight())
         {
             dh = b.getHeight();
             dw = dh * ar;
         }
 
-        // zoom (se recorta dentro del componente)
+        // ✅ Zoom (20% más pequeño lo haces con setZoom(2.4f))
         dw *= zoom;
         dh *= zoom;
 
-        float dx = 0.0f;
-        float dy = 0.0f;
+        float dx = b.getX() + (b.getWidth()  - dw) * 0.5f;  // centro X por default
+        float dy = b.getY() + (b.getHeight() - dh) * 0.5f;  // centro Y por default
 
         if (alignBottomCenter)
         {
-            dx = b.getX() + (b.getWidth() - dw) * 0.5f;   // centro X
-            dy = b.getBottom() - dh;                      // borde inferior
-        }
-        else
-        {
-            dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
-            dy = b.getY() + (b.getHeight() - dh) * 0.5f;
+            dx = b.getX() + (b.getWidth() - dw) * 0.5f; // centro X
+            dy = b.getBottom() - dh;                    // pegado abajo (suelo)
         }
 
         const float bleed = juce::jmin (bleedFixPx, 0.25f * juce::jmin (frameWf, frameHf));
@@ -560,12 +557,12 @@ public:
 
         loadSheetsForPreset (0);
 
-        // ✅ 2) Zoom más controlado
-        grasaSprite.setZoom (3.0f);
+        // ✅ fijo al “suelo” + 20% más pequeño (3.0 -> 2.4)
+        grasaSprite.setZoom (2.4f);
         grasaSprite.setAlignBottomCenter (true);
 
-        // opcional: que arranque al frente
-        grasaSprite.toFront (false);
+        // ✅ como fondo (no overlay)
+        grasaSprite.toBack();
 
         grasaKnob.slider.grabKeyboardFocus();
 
@@ -594,6 +591,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        // da igual que sea negro: el sprite cubre todo
         g.fillAll (juce::Colours::black);
     }
 
@@ -601,8 +599,11 @@ public:
     {
         auto area = getLocalBounds();
 
-        // ===============================
-        // ✅ 1) Reservamos UI primero
+        // ✅ sprite como fondo completo (cubre todo, sin spriteBox)
+        grasaSprite.setBounds (area);
+        grasaSprite.toBack();
+
+        // UI encima del fondo
         auto ui = area.reduced (16, 14);
 
         // Botones abajo
@@ -616,7 +617,7 @@ public:
 
         ui.removeFromBottom (10);
 
-        // Knobs (mitad)
+        // Knobs
         auto knobRow = ui;
         auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
         auto right = knobRow.reduced (6, 0);
@@ -624,15 +625,6 @@ public:
         const int knobH = 90;
         grasaKnob.setBounds (left.removeFromTop (knobH));
         mixKnob.setBounds   (right.removeFromTop (knobH));
-
-        // 2) Ahora colocamos el sprite en SU propia caja (overlay)
-        auto spriteBox = area;
-        const int spriteBoxH = 170;                  // <-- altura del overlay
-        spriteBox = spriteBox.removeFromBottom (spriteBoxH);
-
-        grasaSprite.setBounds (spriteBox);           // <-- YA NO full-screen
-        grasaSprite.toFront (false);                 // overlay encima
-        // ===============================
     }
 
 private:
