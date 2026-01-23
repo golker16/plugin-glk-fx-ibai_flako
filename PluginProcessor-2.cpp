@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "PluginProcessorEditor.h"
 
 Saturador1AudioProcessor::Saturador1AudioProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -74,11 +73,6 @@ void Saturador1AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
 //==============================================================================
 bool Saturador1AudioProcessor::hasEditor() const { return true; }
-
-juce::AudioProcessorEditor* Saturador1AudioProcessor::createEditor()
-{
-    return new Saturador1AudioProcessorEditor (*this);
-}
 
 //==============================================================================
 void Saturador1AudioProcessor::getStateInformation (juce::MemoryBlock& destData)
