@@ -141,7 +141,6 @@ juce::Typeface::Ptr getEmbeddedPluginTypeface()
 }
 
 #if PLUGIN_HAS_ASSETS
-// ✅ Mejorado: carga por filename con candidatos + fallback genérico por "base name"
 static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, juce::Image& outImage)
 {
     outImage = {};
@@ -244,8 +243,7 @@ public:
     }
 
     void drawComboBox (juce::Graphics& g, int width, int height,
-                       bool /*isButtonDown*/,
-                       int /*buttonX*/, int /*buttonY*/, int /*buttonW*/, int /*buttonH*/,
+                       bool, int, int, int, int,
                        juce::ComboBox& box) override
     {
         auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height);
@@ -267,7 +265,7 @@ public:
         g.fillPath (p);
     }
 
-    void drawPopupMenuBackground (juce::Graphics& g, int /*width*/, int /*height*/) override
+    void drawPopupMenuBackground (juce::Graphics& g, int, int) override
     {
         g.fillAll (findColour (juce::PopupMenu::backgroundColourId));
     }
@@ -388,16 +386,16 @@ public:
 
     float getFrameAspect() const noexcept { return frameAspect; }
 
-    // ✅ zoom + anclaje
     void setZoom (float z) noexcept
     {
         zoom = juce::jmax (0.1f, z);
         repaint();
     }
 
-    void setAlignTopLeft (bool shouldAlign) noexcept
+    // ✅ NUEVO: bottom-center
+    void setAlignBottomCenter (bool shouldAlign) noexcept
     {
-        alignTopLeft = shouldAlign;
+        alignBottomCenter = shouldAlign;
         repaint();
     }
 
@@ -428,20 +426,21 @@ public:
             dw = dh * ar;
         }
 
-        // ✅ zoom (se recorta dentro del componente)
+        // zoom (se recorta dentro del componente)
         dw *= zoom;
         dh *= zoom;
 
         float dx = 0.0f;
         float dy = 0.0f;
 
-        if (alignTopLeft)
+        if (alignBottomCenter)
         {
-            dx = b.getX();
-            dy = b.getY();
+            dx = b.getX() + (b.getWidth() - dw) * 0.5f;   // centro X
+            dy = b.getBottom() - dh;                      // borde inferior
         }
         else
         {
+            // fallback centrado
             dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
             dy = b.getY() + (b.getHeight() - dh) * 0.5f;
         }
@@ -484,11 +483,11 @@ private:
     float bleedFixPx  = 0.5f;
 
     float zoom = 1.0f;
-    bool  alignTopLeft = false;
+    bool  alignBottomCenter = false;
 };
 
 //------------------------------------------------------------------------------
-// Minimal editor (SIN HEADER)
+// Minimal editor (sin header)
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -499,7 +498,6 @@ public:
         , grasaKnob ("GRASA")
         , mixKnob   ("MIX")
     {
-        // Forzar tipografía global (si hay font embebida)
         if (auto* current = &juce::LookAndFeel::getDefaultLookAndFeel();
             current != &globalFontLnf)
         {
@@ -509,7 +507,6 @@ public:
 
         setLookAndFeel (&knobLNF);
 
-        // --- GRASA
         grasaKnob.slider.setLookAndFeel (&knobLNF);
         grasaKnob.slider.getProperties().set ("bipolar", true);
         grasaKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
@@ -520,7 +517,6 @@ public:
         grasaKnob.label.setLookAndFeel (&knobLNF);
         grasaKnob.slider.setDoubleClickReturnValue (true, 0.5);
 
-        // --- MIX
         mixKnob.slider.setLookAndFeel (&knobLNF);
         mixKnob.slider.getProperties().remove ("bipolar");
         mixKnob.slider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour::fromString ("FF555555"));
@@ -529,13 +525,13 @@ public:
         mixKnob.label.setLookAndFeel (&knobLNF);
         mixKnob.slider.setDoubleClickReturnValue (true, 1.0);
 
-        // ✅ SOLO 1 sheet (GRASA)
+        // ✅ Sprite
         addAndMakeVisible (grasaSprite);
 
+        // ✅ Knobs + botones
         addAndMakeVisible (grasaKnob);
         addAndMakeVisible (mixKnob);
 
-        // Botones preset
         vaqueroBtn.setButtonText ("Vaquero");
         magoBtn.setButtonText ("Mago");
 
@@ -548,7 +544,6 @@ public:
         addAndMakeVisible (vaqueroBtn);
         addAndMakeVisible (magoBtn);
 
-        // Pointers a params
         preampParam = processor.apvts.getParameter ("preamp");
         pGrasaAtom  = processor.apvts.getRawParameterValue ("grasa");
 
@@ -567,15 +562,15 @@ public:
         grasaAtt = std::make_unique<SliderAttachment> (processor.apvts, "grasa", grasaKnob.slider);
         mixAtt   = std::make_unique<SliderAttachment> (processor.apvts, "mix",   mixKnob.slider);
 
-        // ✅ Siempre cargar SOLO ibai.png
         loadSheetsForPreset (0);
 
-        // ✅ Mantener tu idea: zoom y “cuerpo pegado”
-        // (ahora NO destruye el layout porque el área del sprite es fija)
+        // ✅ quieres grande, pero bien “plantado”
         grasaSprite.setZoom (4.0f);
-        grasaSprite.setAlignTopLeft (true);
+        grasaSprite.setAlignBottomCenter (true);
 
-        // Focus por defecto en GRASA
+        // ✅ “encima de todo”
+        grasaSprite.toFront (false);
+
         grasaKnob.slider.grabKeyboardFocus();
 
         syncButtonsFromParam();
@@ -583,8 +578,7 @@ public:
 
         startTimerHz (30);
 
-        // ✅ Tamaño COMPACTO (ya no 820)
-        setSize (520, 480);
+        setSize (520, 360);
     }
 
     ~MinimalEditor() override
@@ -609,37 +603,31 @@ public:
 
     void resized() override
     {
-        // Layout refinado: sprite arriba, knobs centro, botones abajo
         auto area = getLocalBounds();
 
-        // 1) Sprite arriba (FULL WIDTH, altura fija para que no “rompa” todo)
-        const int spriteH = 220; // <- AJUSTA si lo quieres más/menos alto
-        grasaSprite.setBounds (area.removeFromTop (spriteH));
+        // ✅ Sprite ocupa todo (para que bottom-center sea relativo al plugin completo)
+        grasaSprite.setBounds (area);
 
-        // 2) Controles con padding (para que NO toquen bordes)
-        area = area.reduced (16, 12);
+        // UI con padding encima (no tapa sprite si sprite está al frente)
+        auto ui = area.reduced (16, 14);
 
-        // separador
-        area.removeFromTop (12);
-
-        // 3) Botones abajo (altura fija)
+        // Botones abajo
         const int btnH = 34;
-        auto btnRow = area.removeFromBottom (btnH);
+        auto btnRow = ui.removeFromBottom (btnH);
 
         auto bL = btnRow.removeFromLeft (btnRow.getWidth() / 2).reduced (4, 0);
         auto bR = btnRow.reduced (4, 0);
         vaqueroBtn.setBounds (bL);
         magoBtn.setBounds (bR);
 
-        // gap entre knobs y botones
-        area.removeFromBottom (12);
+        ui.removeFromBottom (10);
 
-        // 4) Knobs (altura fija razonable; no gigantes)
-        auto knobRow = area;
+        // ✅ Knobs “la mitad” (antes 170)
+        auto knobRow = ui;
         auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
         auto right = knobRow.reduced (6, 0);
 
-        const int knobH = 170; // <- tamaño “grande pero no monstruo”
+        const int knobH = 90; // ~mitad de 170
         grasaKnob.setBounds (left.removeFromTop (knobH));
         mixKnob.setBounds   (right.removeFromTop (knobH));
     }
@@ -706,7 +694,7 @@ private:
         return 1;
     }
 
-    void loadSheetsForPreset (int /*presetIdx*/)
+    void loadSheetsForPreset (int)
     {
        #if PLUGIN_HAS_ASSETS
         juce::Image img;
@@ -724,7 +712,6 @@ private:
         {
             float v = pGrasaAtom->load();
 
-            // snap a extremos
             if (v <= 0.03f) v = 0.0f;
             else if (v >= 0.97f) v = 1.0f;
 
@@ -740,7 +727,6 @@ private:
     plugin::ui::GlobalFontLookAndFeel globalFontLnf;
     juce::LookAndFeel* previousDefaultLnf = nullptr;
 
-    // ✅ SIN HEADER
     SpriteSlicer grasaSprite;
 
     plugin::ui::LabeledKnob grasaKnob;
