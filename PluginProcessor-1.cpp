@@ -1,6 +1,5 @@
 #include <JuceHeader.h>
-#include "PluginProcessor.h"
-#include "funciones.h"
+#include "funciones.h" // UI + declaración de Saturador1AudioProcessor (sin PluginProcessor.h)
 
 //==============================================================================
 class Saturador1AudioProcessorEditor : public juce::AudioProcessorEditor
@@ -50,3 +49,4 @@ juce::AudioProcessorEditor* Saturador1AudioProcessor::createEditor()
 {
     return new Saturador1AudioProcessorEditor (*this);
 }
+
