@@ -392,7 +392,7 @@ public:
         repaint();
     }
 
-    // ✅ NUEVO: bottom-center
+    // ✅ bottom-center
     void setAlignBottomCenter (bool shouldAlign) noexcept
     {
         alignBottomCenter = shouldAlign;
@@ -440,7 +440,6 @@ public:
         }
         else
         {
-            // fallback centrado
             dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
             dy = b.getY() + (b.getHeight() - dh) * 0.5f;
         }
@@ -523,12 +522,9 @@ public:
         mixKnob.slider.setColour (juce::Slider::rotarySliderFillColourId,    juce::Colour::fromString ("FFFFFFFF"));
         mixKnob.label.setFont (juce::Font (juce::FontOptions (11.0f)));
         mixKnob.label.setLookAndFeel (&knobLNF);
-        mixKnob.slider.setDoubleClickReturnValue (true, 1.0);
+        mixKnob.slider.setDoubleClickReturnValue (true, 1.0f);
 
-        // ✅ Sprite
         addAndMakeVisible (grasaSprite);
-
-        // ✅ Knobs + botones
         addAndMakeVisible (grasaKnob);
         addAndMakeVisible (mixKnob);
 
@@ -564,11 +560,11 @@ public:
 
         loadSheetsForPreset (0);
 
-        // ✅ quieres grande, pero bien “plantado”
-        grasaSprite.setZoom (4.0f);
+        // ✅ 2) Zoom más controlado
+        grasaSprite.setZoom (3.0f);
         grasaSprite.setAlignBottomCenter (true);
 
-        // ✅ “encima de todo”
+        // opcional: que arranque al frente
         grasaSprite.toFront (false);
 
         grasaKnob.slider.grabKeyboardFocus();
@@ -605,10 +601,8 @@ public:
     {
         auto area = getLocalBounds();
 
-        // ✅ Sprite ocupa todo (para que bottom-center sea relativo al plugin completo)
-        grasaSprite.setBounds (area);
-
-        // UI con padding encima (no tapa sprite si sprite está al frente)
+        // ===============================
+        // ✅ 1) Reservamos UI primero
         auto ui = area.reduced (16, 14);
 
         // Botones abajo
@@ -622,14 +616,23 @@ public:
 
         ui.removeFromBottom (10);
 
-        // ✅ Knobs “la mitad” (antes 170)
+        // Knobs (mitad)
         auto knobRow = ui;
         auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
         auto right = knobRow.reduced (6, 0);
 
-        const int knobH = 90; // ~mitad de 170
+        const int knobH = 90;
         grasaKnob.setBounds (left.removeFromTop (knobH));
         mixKnob.setBounds   (right.removeFromTop (knobH));
+
+        // 2) Ahora colocamos el sprite en SU propia caja (overlay)
+        auto spriteBox = area;
+        const int spriteBoxH = 170;                  // <-- altura del overlay
+        spriteBox = spriteBox.removeFromBottom (spriteBoxH);
+
+        grasaSprite.setBounds (spriteBox);           // <-- YA NO full-screen
+        grasaSprite.toFront (false);                 // overlay encima
+        // ===============================
     }
 
 private:
@@ -752,4 +755,5 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
+
 
