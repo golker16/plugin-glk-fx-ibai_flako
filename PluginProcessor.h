@@ -1,7 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "funciones.h"
+#include "funciones.h"   // <- acá ya vive plugin::Knobs
 
 //==============================================================================
 // Plugin processor
@@ -20,19 +20,14 @@
 
 namespace plugin
 {
-    struct Knobs
-    {
-        float tone1_01 = 0.5f;
-        float tone2_01 = 0.5f;
-        float mix01    = 1.0f;
-    };
+    // ✅ NO redeclarar Knobs acá. Ya está en funciones.h
 
     using ConstructFn = void (*)(void* state);
     using PrepareFn   = void (*)(void* state, float sampleRate);
     using ResetFn     = void (*)(void* state);
     using DestructFn  = void (*)(void* state);
 
-    using ProcessFn = float (*)(void* state, float x, const Knobs& k);
+    using ProcessFn = float (*)(void* state, float x, const Knobs& k); // usa Knobs de funciones.h
 
     struct PresetItem
     {
