@@ -347,7 +347,7 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// Animated header from sprite sheet (assets/header_sheet.png)
+// Animated header from sprite sheet / single frame (assets/header.png)
 class AnimatedHeader final : public juce::Component,
                              private juce::Timer
 {
@@ -387,7 +387,12 @@ public:
 
         frameAspect = frameWf / frameHf;
 
-        startTimerHz (juce::jmax (1, fps));
+        // ✅ Si es 1 frame, no hace falta timer
+        if (numFrames <= 1)
+            stopTimer();
+        else
+            startTimerHz (juce::jmax (1, fps));
+
         repaint();
     }
 
@@ -447,7 +452,7 @@ public:
 private:
     void timerCallback() override
     {
-        if (! sheet.isValid())
+        if (! sheet.isValid() || numFrames <= 1)
             return;
 
         frameIndex = (frameIndex + 1) % numFrames;
@@ -648,12 +653,10 @@ public:
        #if PLUGIN_HAS_ASSETS
         {
             juce::Image sheet;
-            if (plugin::ui::loadImageFromBinaryDataByFilename ("header_sheet.png", sheet))
+            // ✅ Header ahora es PNG estático (1 frame)
+            if (plugin::ui::loadImageFromBinaryDataByFilename ("header.png", sheet))
             {
-                const int totalFrames = 45;
-                const int cols = 1;
-                const int rows = totalFrames;
-                header.setSpriteSheet (sheet, totalFrames, 3, cols, rows);
+                header.setSpriteSheet (sheet, /*totalFrames*/ 1, /*fps*/ 1, /*cols*/ 1, /*rows*/ 1);
             }
         }
        #endif
@@ -686,8 +689,8 @@ public:
             }
         }
 
-        // PNG label opcional para MIX
-        mixKnob.setLabelImage (juce::ImageCache::getFromMemory (BinaryData::mix_png, BinaryData::mix_pngSize));
+        // ✅ Quitar el uso de mix.png (no referenciar más ese recurso)
+        // mixKnob.setLabelImage (...);  <-- eliminado
        #endif
 
         driveKnob.setLabelSlotHeights (20, 14);
@@ -713,8 +716,8 @@ public:
         mixAtt    = std::make_unique<SliderAttachment>   (processor.apvts, "mix",    mixKnob.slider);
         preampAtt = std::make_unique<ComboBoxAttachment> (processor.apvts, "preamp", preampBox);
 
-        // ✅ Tamaño base (knobs visibles siempre por layout)
-        setSize (620, 980);
+        // ✅ Tamaño base más compacto
+        setSize (620, 560);
     }
 
     ~MinimalEditor() override
@@ -742,31 +745,31 @@ public:
         g.fillAll (juce::Colours::black);
     }
 
-    // ✅ NUEVO layout robusto:
+    // ✅ Layout más compacto:
     // Header
-    // Fila de 3 knobs grandes (Tone1/Tone2/Mix)  -> SIEMPRE visible
+    // Fila de 3 knobs
     // Hero (sprite + slider)
     // Preamp abajo
     void resized() override
     {
-        auto area = getLocalBounds().reduced (24);
+        auto area = getLocalBounds().reduced (16);
 
         // HEADER
-        int headerH = 72;
+        int headerH = 64;
         const float har = header.getFrameAspect();
         if (har > 0.01f)
         {
             headerH = juce::roundToInt ((float) area.getWidth() / har);
-            headerH = juce::jlimit (48, 120, headerH);
+            headerH = juce::jlimit (40, 96, headerH);
         }
 
         auto headerArea = area.removeFromTop (headerH).reduced (6, 6);
         header.setBounds (headerArea);
 
-        area.removeFromTop (14);
+        area.removeFromTop (8);
 
         // KNOB ROW (3)
-        const int knobRowH = 220; // ✅ fijo para que no “desaparezcan”
+        const int knobRowH = 170;
         auto knobRow = area.removeFromTop (juce::jmin (knobRowH, area.getHeight())).reduced (0, 4);
 
         const int gap = 12;
@@ -782,23 +785,22 @@ public:
         toneKnob .setBounds (c2.reduced (4, 2));
         mixKnob  .setBounds (c3.reduced (4, 2));
 
-        area.removeFromTop (16);
+        area.removeFromTop (8);
 
         // PREAMP abajo (reservar)
         const int preampH = 54;
         auto preampArea = area.removeFromBottom (juce::jmin (preampH, area.getHeight())).reduced (0, 6);
         preampBox.setBounds (preampArea);
 
-        area.removeFromBottom (10);
+        area.removeFromBottom (6);
 
         // HERO (sprite + slider) usa todo lo restante
-        const int sliderH = 40;
-        const int sliderPadV = 12;
+        const int sliderH = 34;
+        const int sliderPadV = 8;
 
         auto hero = area;
 
-        // sprite cuadrado protagónico
-        const int spriteW = juce::jmax (240, hero.getWidth());
+        const int spriteW = juce::jmax (200, hero.getWidth());
         const int spriteH = juce::jmin (hero.getHeight() - (sliderPadV + sliderH), spriteW);
 
         auto spriteArea = hero.removeFromTop (juce::jmax (120, spriteH));
@@ -807,7 +809,7 @@ public:
 
         hero.removeFromTop (sliderPadV);
         auto sliderArea = hero.removeFromTop (sliderH);
-        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 560), sliderH));
+        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 520), sliderH));
     }
 
 private:
