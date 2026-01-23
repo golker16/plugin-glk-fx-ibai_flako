@@ -168,7 +168,9 @@ namespace plugin::ui
             label.setText (name, juce::dontSendNotification);
             label.setJustificationType (juce::Justification::centred);
             label.setInterceptsMouseClicks (false, false);
-            label.setFont (juce::Font (juce::FontOptions (11.0f)));
+
+            // ✅ FIX compatible: NO usar juce::FontOptions
+            label.setFont (juce::Font (11.0f));
 
             addAndMakeVisible (label);
             addAndMakeVisible (slider);
@@ -187,9 +189,6 @@ namespace plugin::ui
 
 //==============================================================================
 // "Header" mínimo del plugin (para que el proyecto funcione SIN PluginProcessor.h)
-//
-// Nota: Lo metemos aquí porque indicaste que no habrá más archivos.
-// Si luego vuelves a tener PluginProcessor.h/PluginEditor.h, mueve esto allí.
 class Saturador1AudioProcessor : public juce::AudioProcessor
 {
 public:
@@ -231,4 +230,5 @@ public:
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Saturador1AudioProcessor)
 };
+
 
