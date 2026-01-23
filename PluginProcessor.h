@@ -1,38 +1,29 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "funciones.h"   // <- acá ya vive plugin::Knobs
-
-//==============================================================================
-// Plugin processor
-//==============================================================================
-//
-// Nota: Oversampling + dry-delay fueron eliminados. El procesamiento es SIEMPRE x1.
-//
+#include "funciones.h"   // plugin::Knobs
 
 #include <array>
 #include <type_traits>
 #include <cstring>
-#include <cstddef>   // std::byte, size_t
+#include <cstddef>
 
-// 👇 Agrega estos includes (para conocer sizeof(State))
-#include "preset-Neve1073.h"
-#include "preset-API312512.h"
+// Presets (minimal)
+#include "preset-vaquero.h"
+#include "preset-mago.h"
 
 //==============================================================================
-// Preset DSP registry
+// Preset DSP registry (API uniforme)
 //==============================================================================
 
 namespace plugin
 {
-    // ✅ NO redeclarar Knobs acá. Ya está en funciones.h
-
     using ConstructFn = void (*)(void* state);
     using PrepareFn   = void (*)(void* state, float sampleRate);
     using ResetFn     = void (*)(void* state);
     using DestructFn  = void (*)(void* state);
 
-    using ProcessFn = float (*)(void* state, float x, const Knobs& k); // usa Knobs de funciones.h
+    using ProcessFn = float (*)(void* state, float x, const Knobs& k);
 
     struct PresetItem
     {
@@ -53,21 +44,19 @@ namespace plugin
 using PresetRegistry = plugin::PresetRegistry;
 
 //==============================================================================
-// Preset state storage (FIX: tamaño + alineación correctos para placement-new)
+// Preset state storage
 //==============================================================================
 
-// Calcula el máximo tamaño/alineación entre los State de los presets
 constexpr size_t kMaxPresetStateBytes =
-    (sizeof(Preset_Neve1073::State) > sizeof(Preset_API312512::State))
-        ? sizeof(Preset_Neve1073::State)
-        : sizeof(Preset_API312512::State);
+    (sizeof(Preset_Vaquero::State) > sizeof(Preset_Mago::State))
+        ? sizeof(Preset_Vaquero::State)
+        : sizeof(Preset_Mago::State);
 
 constexpr size_t kMaxPresetStateAlign =
-    (alignof(Preset_Neve1073::State) > alignof(Preset_API312512::State))
-        ? alignof(Preset_Neve1073::State)
-        : alignof(Preset_API312512::State);
+    (alignof(Preset_Vaquero::State) > alignof(Preset_Mago::State))
+        ? alignof(Preset_Vaquero::State)
+        : alignof(Preset_Mago::State);
 
-// ✅ Storage con tamaño y alineación correctos para placement-new
 struct alignas(kMaxPresetStateAlign) PresetStateStorage
 {
     std::array<std::byte, kMaxPresetStateBytes> bytes {};
@@ -76,7 +65,7 @@ struct alignas(kMaxPresetStateAlign) PresetStateStorage
 using PresetStateBank = std::array<PresetStateStorage, 2>;
 
 //==============================================================================
-// Stereo linking helper
+// Stereo linking helper (placeholder)
 //==============================================================================
 
 struct StereoLink
@@ -96,7 +85,6 @@ public:
     YourPluginAudioProcessor();
     ~YourPluginAudioProcessor() override = default;
 
-    // JUCE overrides
     const juce::String getName() const override;
 
     bool acceptsMidi() const override;
@@ -124,11 +112,9 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Public access to APVTS
     juce::AudioProcessorValueTreeState apvts;
 
 private:
-    // Helpers: active/pending banks accessors
     inline PresetStateStorage& getActiveStateStorage (int ch) noexcept
     {
         return (*activeState)[(size_t) juce::jlimit (0, 1, ch)];
@@ -149,7 +135,6 @@ private:
         return (*pendingConstructed)[(size_t) juce::jlimit (0, 1, ch)];
     }
 
-    // Crossfade helper curves (equal power)
     inline float xfadeGainA (float t01) const noexcept
     {
         t01 = juce::jlimit (0.0f, 1.0f, t01);
@@ -162,36 +147,24 @@ private:
         return std::sin (0.5f * juce::MathConstants<float>::pi * t01);
     }
 
-    // Render paths
-    void renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
-    void renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
+    void renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples, const plugin::Knobs& knobs);
+    void renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples, const plugin::Knobs& knobs);
 
-    // Transition
     void beginTransition (int newPreset, int wetCh, int numSamples);
     void commitTransition (int wetCh);
 
 private:
-    // Parameters (raw)
-    std::atomic<float>* pTone1  = nullptr; // "drive" -> Tone 1
-    std::atomic<float>* pTone2  = nullptr; // "tone"  -> Tone 2
     std::atomic<float>* pMix    = nullptr; // "mix"
-    std::atomic<float>* pPreamp = nullptr; // "preamp" (choice index)
+    std::atomic<float>* pPreamp = nullptr; // "preamp"
 
-    // Smoothers
-    juce::LinearSmoothedValue<float> tone1Sm;
-    juce::LinearSmoothedValue<float> mixSm;
-
-    // Sample rate / block size
     double sr = 48000.0;
     int maxBlockSizePrepared = 0;
     int preparedNumChannels = 0;
 
-    // Buffers
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> wetOld;
     juce::AudioBuffer<float> wetNew;
 
-    // Preset banks
     PresetStateBank presetStateA {};
     PresetStateBank presetStateB {};
     std::array<bool, 2> presetStateConstructedA {{ false, false }};
@@ -203,18 +176,13 @@ private:
     std::array<bool, 2>* activeConstructed = &presetStateConstructedA;
     std::array<bool, 2>* pendingConstructed = &presetStateConstructedB;
 
-    // Active preset
     const plugin::PresetItem* activePreset = nullptr;
     int activePresetIndex = -1;
-
-    // Pending preset index stored in inactive bank
     int pendingPresetIndex = -1;
 
-    // Stereo linkers per bank
     StereoLink stereoA;
     StereoLink stereoB;
 
-    // Crossfade state
     bool transitioning = false;
     int xfadeTotalSamples = 0;
     int xfadePosSamples = 0;
