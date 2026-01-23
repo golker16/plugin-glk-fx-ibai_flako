@@ -43,12 +43,6 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
 private:
-    // Oversampling selector (0=x1, 1=x2, 2=x4, 3=x8)
-    int  getDesiredOversamplingIndex() const noexcept;
-    void ensureOversamplers (int numChannels);
-    void initOversamplers (int maxBlockSize);
-    void applyOversamplingIndex (int newIndex, bool force);
-
     //==============================================================================
     // ✅ StereoInteract (PRO): crosstalk freq+nivel + micro allpass (fase/latencia muy leve)
     //
@@ -57,7 +51,7 @@ private:
     //     y un poquito de low (LP) -> menos highs, menos fizz/IMD.
     //
     // - Crosstalk dependiente de nivel:
-    //     amount sube suavemente con el nivel (envelope RMS rápido en oversampled).
+    //     amount sube suavemente con el nivel (envelope RMS rápido).
     //
     // - Micro allpass:
     //     1er orden, coef ligeramente distinto L/R y ligeramente dependiente de nivel,
@@ -105,7 +99,7 @@ private:
             midLoAlpha = alphaFromHz (juce::jlimit (80.0f,  1200.0f, loHz));
         }
 
-        // Procesa IN-PLACE una muestra estéreo oversampled
+        // Procesa IN-PLACE una muestra estéreo
         inline void processSample (float& xL, float& xR) noexcept
         {
             // -------------------------
@@ -222,47 +216,25 @@ private:
     };
 
     //==============================================================================
-    // Parameter pointers
+    // Parameter pointers (✅ quedan solo estos)
     std::atomic<float>* pTone1  = nullptr; // param ID: "drive" (UI: Tone 1)
     std::atomic<float>* pTone2  = nullptr; // param ID: "tone"  (UI: Tone 2)
     std::atomic<float>* pMix    = nullptr;
     std::atomic<float>* pPreamp = nullptr;
 
-    std::atomic<float>* pOS     = nullptr;
-
-    // ✅ NUEVO: AutoGain ON/OFF + Output (dB)
-    std::atomic<float>* pAutoGain = nullptr;
-    std::atomic<float>* pOutputDb = nullptr;
-
-    // Smoothers
+    // Smoothers (✅ quedan solo estos)
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> tone1Sm;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm;
 
-    // ✅ NUEVO: Output gain (lineal) + crossfade AutoGain (0..1)
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> outputGainSm;      // ganancia lineal
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> autoGainBlendSm;   // 0..1 (crossfade ON/OFF)
-
-    // ✅ NUEVO: detectar cambios de estado para resetear AutoGain al activarlo
-    bool lastAutoGainOn = true;
-
-    // Oversampling (seleccionable en runtime)
-    static constexpr int kMaxOversamplingIndex = 3; // x8
-    std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers; // [0]=nullptr, [1]=x2, [2]=x4, [3]=x8
-    juce::dsp::Oversampling<float>* oversampling = nullptr; // non-owning, apunta al oversampler activo
-    int currentOSIndex = 3;
-    int oversamplerChannels = 2;
+    //==============================================================================
+    // Buffers
     juce::AudioBuffer<float> wetBuffer;
 
     // En algunos hosts (incl. FL Studio) el tamaño de bloque puede variar.
-    // Guardamos el máximo inicial para poder re-inicializar buffers/OS si crece.
+    // Guardamos el máximo inicial para poder re-inicializar buffers si crece.
     int maxBlockSizePrepared = 0;
 
-    // ✅ 3.1) Dry delay para alinear con latencia del oversampling (solo necesario si usas MIX)
-    juce::AudioBuffer<float> dryDelayBuffer;
-    int dryDelayWritePos   = 0;
-    int dryDelaySamples    = 0;
-    int dryDelayBufferSize = 0;
-
+    //==============================================================================
     // Preset activo (stateful)
     const PresetRegistry::PresetDesc* activePreset = nullptr;
     int activePresetIndex = -1;
@@ -292,19 +264,15 @@ private:
     inline bool& getPendingConstructed(int ch) noexcept                 { return (*pendingConstructed)[(size_t) ch]; }
 
     //==============================================================================
-    plugin::AutoGainExact autoGain;
-
     double sr = 48000.0;
-    float  osSr = 384000.0f; // sr * oversamplingFactor (se recalcula en prepareToPlay)
 
     //==============================================================================
-    // ✅ (A) Crossfade de preset/OS (estructura de transición)
+    // ✅ (A) Crossfade de preset (estructura de transición)
     bool transitioning = false;
     int  xfadeTotalSamples = 0;   // ej. 10ms en SR base (se calcula en beginTransition)
     int  xfadePosSamples   = 0;   // contador
 
     int pendingPresetIndex = -1;
-    int pendingOSIndex     = -1;
 
     //==============================================================================
     // ✅ (C) StereoInteract siempre ON (dos instancias)
@@ -315,17 +283,13 @@ private:
     // ✅ (D) Buffers extra mínimos para crossfade
     juce::AudioBuffer<float> wetOld; // salida wet de cadena A
     juce::AudioBuffer<float> wetNew; // salida wet de cadena B
-    juce::AudioBuffer<float> osTemp; // solo para "mismo OS + cambio preset" en dominio oversampled
 
     //==============================================================================
     // ✅ (E) Helpers privados (se implementan en .cpp)
-    void beginTransition (int newPreset, int newOS, int wetCh, int numSamples);
+    void beginTransition (int newPreset, int wetCh, int numSamples);
     void commitTransition (int wetCh);
 
-    // Render de cadenas A/B:
-    // - Implementación típica:
-    //   * si OS cambia -> render A y B a SR base en wetOld/wetNew
-    //   * si OS igual  -> render A y B en oversampled (usando osTemp) y bajar una sola vez
+    // Render de cadenas A/B (siempre x1)
     void renderChainA (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
     void renderChainB (juce::AudioBuffer<float>& io, int wetCh, int numSamples);
 
