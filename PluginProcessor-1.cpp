@@ -733,30 +733,20 @@ private:
         return juce::jlimit (0, 1, (int) std::lround (v));
     }
 
-    // ✅ IMPLEMENTACIÓN PEDIDA:
-    // - Cambia getNumChoices() -> getNumSteps()
-    // - Usa convertTo0to1() para normalizar (más correcto/robusto)
+    // ✅ IMPLEMENTACIÓN FINAL (compatible con tu JUCE):
+    // - NO llama a AudioParameterChoice::getNumSteps() (privado en tu versión)
+    // - Usa getNumSteps() y convertTo0to1() desde el tipo base (RangedAudioParameter), que es público.
     void setPreampIndex (int idx)
     {
         if (preampParam == nullptr)
             return;
 
-        int maxIdx = 1;
-        float norm = 0.0f;
+        const int steps  = preampParam->getNumSteps();      // >= 1
+        const int maxIdx = juce::jmax (1, steps - 1);
 
-        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (preampParam))
-        {
-            // Opción A (estable): getNumSteps()
-            maxIdx = juce::jmax (1, choice->getNumSteps() - 1);
+        idx = juce::jlimit (0, maxIdx, idx);
 
-            idx  = juce::jlimit (0, maxIdx, idx);
-            norm = choice->convertTo0to1 ((float) idx);
-        }
-        else
-        {
-            idx  = juce::jlimit (0, maxIdx, idx);
-            norm = (maxIdx > 0) ? ((float) idx / (float) maxIdx) : 0.0f;
-        }
+        const float norm = preampParam->convertTo0to1 ((float) idx);
 
         preampParam->beginChangeGesture();
         preampParam->setValueNotifyingHost (norm);
