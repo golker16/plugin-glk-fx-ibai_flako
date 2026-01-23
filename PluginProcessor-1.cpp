@@ -3,6 +3,7 @@
 #include <cstring> // std::memset, std::memcpy
 #include <mutex>   // std::once_flag, std::call_once
 #include <limits>  // std::numeric_limits
+#include <cmath>   // std::round
 
 //------------------------------------------------------------------------------
 // Si CMake no define PLUGIN_HAS_ASSETS por alguna razón, no rompas el build:
@@ -150,6 +151,7 @@ juce::Typeface::Ptr getEmbeddedPluginTypeface()
 
 #if PLUGIN_HAS_ASSETS
 
+// ✅ Mejorado: carga por filename con candidatos + fallback genérico por "base name"
 static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, juce::Image& outImage)
 {
     outImage = {};
@@ -167,8 +169,34 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
         }
     }
 
-    // 2) fallback (actual): scan simple (dejado igual que tu versión actual)
-    //    *Ojo*: hoy está hardcodeado para header_sheet. Lo dejamos tal cual.
+    // 2) fallback robusto: escanear lista y matchear por base + extensión
+    if (data == nullptr || dataSize <= 0)
+    {
+        const auto base = sanitizeBinaryDataName (wantedFile); // ej: "ibai_png"
+        const bool wantPng = wantedFile.endsWithIgnoreCase (".png");
+
+        for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+        {
+            const juce::String resName (BinaryData::namedResourceList[i]);
+
+            const bool extOk =
+                (wantPng && resName.endsWithIgnoreCase ("_png")) ||
+                (!wantPng); // por si luego quisieras jpg, etc.
+
+            if (extOk && resName.containsIgnoreCase (base))
+            {
+                int sz = 0;
+                if (auto* d = BinaryData::getNamedResource (resName.toRawUTF8(), sz))
+                {
+                    data = d;
+                    dataSize = sz;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3) (mantengo tu fallback anterior para header_sheet por compat, aunque ya no debería hacer falta)
     if (data == nullptr || dataSize <= 0)
     {
         for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
@@ -196,7 +224,7 @@ static bool loadImageFromBinaryDataByFilename (const juce::String& wantedFile, j
     }
 
    #if JUCE_DEBUG
-    JUCE_DBG ("[HEADER] No se encontró recurso para '" + wantedFile + "'");
+    JUCE_DBG ("[ASSETS] No se encontró recurso para '" + wantedFile + "'");
    #endif
     return false;
 }
@@ -539,6 +567,124 @@ private:
 };
 
 //------------------------------------------------------------------------------
+// (A) ✅ SpriteSlicer: muestra 1 frame del sheet según value01 (0..1)
+//     Regla: 1.0 -> frame 0, 0.0 -> frame (numFrames-1)
+class SpriteSlicer final : public juce::Component
+{
+public:
+    void setSpriteSheet (juce::Image sheetImage, int totalFrames, int columns = 1, int rows = 0)
+    {
+        sheet = sheetImage;
+        numFrames = juce::jmax (1, totalFrames);
+
+        cols = juce::jmax (1, columns);
+        rowsCount = (rows > 0 ? juce::jmax (1, rows) : juce::jmax (1, (numFrames + cols - 1) / cols));
+
+        if (! sheet.isValid() || sheet.getWidth() <= 0 || sheet.getHeight() <= 0)
+        {
+            frameWf = frameHf = 0.0f;
+            frameAspect = 1.0f;
+            repaint();
+            return;
+        }
+
+        frameWf = (float) sheet.getWidth()  / (float) cols;
+        frameHf = (float) sheet.getHeight() / (float) rowsCount;
+
+        frameWf = juce::jmax (1.0f, frameWf);
+        frameHf = juce::jmax (1.0f, frameHf);
+
+        frameAspect = frameWf / frameHf;
+
+        // Default a 100% -> primer frame
+        setValue01 (1.0f);
+    }
+
+    void setValue01 (float v)
+    {
+        value01 = juce::jlimit (0.0f, 1.0f, v);
+
+        // (C) ✅ Mapeo: 1.0 -> frame 0, 0.0 -> frame last
+        const int last = juce::jmax (0, numFrames - 1);
+        frameIndex = juce::jlimit (0, last,
+                                   (int) std::round ((1.0f - value01) * (float) last));
+
+        repaint();
+    }
+
+    float getFrameAspect() const noexcept { return frameAspect; }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (! sheet.isValid() || numFrames <= 0 || frameWf <= 0.0f || frameHf <= 0.0f || cols <= 0 || rowsCount <= 0)
+            return;
+
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+
+        const int col = frameIndex % cols;
+        const int row = frameIndex / cols;
+
+        if (row >= rowsCount)
+            return;
+
+        const float sx = (float) col * frameWf;
+        const float sy = (float) row * frameHf;
+
+        auto b = getLocalBounds().toFloat();
+        const float ar = (frameAspect > 0.0001f ? frameAspect : 1.0f);
+
+        // Fill "protagónico": lo más grande posible manteniendo aspect
+        float dw = b.getWidth();
+        float dh = dw / ar;
+
+        if (dh > b.getHeight())
+        {
+            dh = b.getHeight();
+            dw = dh * ar;
+        }
+
+        const float dx = b.getX() + (b.getWidth()  - dw) * 0.5f;
+        const float dy = b.getY() + (b.getHeight() - dh) * 0.5f;
+
+        const float bleed = juce::jmin (bleedFixPx, 0.25f * juce::jmin (frameWf, frameHf));
+        const float sw    = juce::jmax (1.0f, frameWf - 2.0f * bleed);
+        const float sh    = juce::jmax (1.0f, frameHf - 2.0f * bleed);
+
+        const int dxI = juce::roundToInt (dx);
+        const int dyI = juce::roundToInt (dy);
+        const int dwI = juce::jmax (1, juce::roundToInt (dw));
+        const int dhI = juce::jmax (1, juce::roundToInt (dh));
+
+        const int sxI = juce::roundToInt (sx + bleed);
+        const int syI = juce::roundToInt (sy + bleed);
+        const int swI = juce::jmax (1, juce::roundToInt (sw));
+        const int shI = juce::jmax (1, juce::roundToInt (sh));
+
+        g.drawImage (sheet,
+                     dxI, dyI, dwI, dhI,
+                     sxI, syI, swI, shI,
+                     false);
+    }
+
+private:
+    juce::Image sheet;
+
+    int numFrames  = 1;
+    int frameIndex = 0;
+
+    int cols      = 1;
+    int rowsCount = 1;
+
+    float value01 = 1.0f;
+
+    float frameWf     = 0.0f;
+    float frameHf     = 0.0f;
+    float frameAspect = 1.0f;
+
+    float bleedFixPx  = 0.5f;
+};
+
+//------------------------------------------------------------------------------
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -633,6 +779,38 @@ public:
         }
        #endif
 
+        // ---------------------------------------------------------
+        // (A)(B)(E) ✅ IBai SpriteSlicer + Slider (slicer)
+        addAndMakeVisible (ibaiSprite);
+        addAndMakeVisible (ibaiSlider);
+
+        ibaiSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        ibaiSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        ibaiSlider.setRange (0.0, 1.0, 0.0);
+        ibaiSlider.setValue (1.0, juce::dontSendNotification); // default 100%
+        ibaiSlider.setDoubleClickReturnValue (true, 1.0);
+
+        // colores simples (puedes ajustar luego)
+        ibaiSlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("FF2A2A2A"));
+        ibaiSlider.setColour (juce::Slider::thumbColourId, juce::Colour::fromString ("FFFFFFFF"));
+
+        ibaiSlider.onValueChange = [this]
+        {
+            ibaiSprite.setValue01 ((float) ibaiSlider.getValue());
+        };
+
+       #if PLUGIN_HAS_ASSETS
+        {
+            juce::Image ibaiSheet;
+            if (plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", ibaiSheet))
+            {
+                // PNG total: 400x17600, 44 frames verticales -> 1 col, 44 rows
+                ibaiSprite.setSpriteSheet (ibaiSheet, /*frames=*/44, /*columns=*/1, /*rows=*/44);
+                ibaiSprite.setValue01 (1.0f); // asegura frame 0
+            }
+        }
+       #endif
+
        #if PLUGIN_HAS_ASSETS
         // Labels PNG: mantenemos MIX. Para Tone 2 quitamos el PNG fijo para que se lea el texto correcto.
         // (Antes: toneKnob.setLabelImage(tone_png) -> ahora NO)
@@ -713,7 +891,8 @@ public:
         startTimerHz (30);
         timerCallback(); // aplica estado inicial (incluye PNG/enable)
 
-        setSize (410, 560);
+        // (D) ✅ Aumentar tamaño para que el sprite sea protagónico + slider debajo
+        setSize (520, 860);
     }
 
     ~MinimalEditor() override
@@ -755,17 +934,39 @@ public:
         // -------------------------
         // HEADER
         int headerH = 72;
-        const float ar = header.getFrameAspect();
-        if (ar > 0.01f)
+        const float har = header.getFrameAspect();
+        if (har > 0.01f)
         {
-            headerH = juce::roundToInt ((float) area.getWidth() / ar);
+            headerH = juce::roundToInt ((float) area.getWidth() / har);
             headerH = juce::jlimit (56, 160, headerH);
         }
 
         auto headerArea = area.removeFromTop (headerH).reduced (6, 6);
         header.setBounds (headerArea);
 
-        area.removeFromTop (10);
+        area.removeFromTop (12);
+
+        // -------------------------
+        // (D) ✅ IBai Sprite + Slider debajo (centrado y protagónico)
+        // Reserva un bloque grande arriba del resto
+        const int sliderH = 34;
+        const int sliderPadV = 10;
+
+        // El sprite es cuadrado (frame 400x400), pero lo escalamos a ancho disponible.
+        const int maxSpriteW = juce::jmin (area.getWidth(), 440); // protagónico, pero con margen
+        const int spriteH = maxSpriteW; // cuadrado
+        const int totalSpriteBlockH = spriteH + sliderPadV + sliderH;
+
+        auto spriteBlock = area.removeFromTop (juce::jmin (totalSpriteBlockH, area.getHeight())).reduced (0, 4);
+
+        auto spriteArea = spriteBlock.removeFromTop (juce::jmin (spriteH, spriteBlock.getHeight())).withSizeKeepingCentre (maxSpriteW, juce::jmin (spriteH, spriteBlock.getHeight()));
+        spriteBlock.removeFromTop (sliderPadV);
+        auto sliderArea = spriteBlock.removeFromTop (sliderH);
+
+        ibaiSprite.setBounds (spriteArea);
+        ibaiSlider.setBounds (sliderArea.withSizeKeepingCentre (juce::jmin (area.getWidth(), 420), sliderH));
+
+        area.removeFromTop (14);
 
         // -------------------------
         // BOTTOM AREA (2 filas)
@@ -793,7 +994,7 @@ public:
         autoGainLabel.setBounds (agArea.reduced (0, 6));
 
         // -------------------------
-        // KNOB AREA (2x2)
+        // KNOB AREA (2x2) - queda debajo del bloque protagónico
         auto knobArea = area;
         const int kGap = 10;
 
@@ -861,6 +1062,10 @@ private:
     juce::LookAndFeel* previousDefaultLnf = nullptr;
 
     AnimatedHeader header;
+
+    // (A)(B) ✅ Sprite Slicer + Slider
+    SpriteSlicer ibaiSprite;
+    juce::Slider  ibaiSlider;
 
     // ✅ "drive" (param) -> Tone 1 ; "tone" (param) -> Tone 2
     plugin::ui::LabeledKnob driveKnob;
