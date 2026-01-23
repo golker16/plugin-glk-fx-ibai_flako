@@ -118,8 +118,8 @@ struct Preset_Vaquero
 
     static float process (State& st, float x, const plugin::Knobs& k) noexcept
     {
-        const float mix01 = plugin::clamp01 (k.mix01);
-        const float s = (mix01 - 0.5f) * 2.0f; // -1..+1
+        const float grasa01 = plugin::clamp01 (k.grasa01);
+        const float s = (grasa01 - 0.5f) * 2.0f; // -1..+1
 
         // procesamos ambas curvas (fijo) y mezclamos según s
         float left  = st.l_high.process (st.l_low.process (x));
@@ -140,3 +140,4 @@ struct Preset_Vaquero
         return plugin::softClipSafety (y);
     }
 };
+
