@@ -10,13 +10,19 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    // ✅ Único control: Mix (bipolar alrededor de 0.5)
+    // MIX (0..1) = cantidad de efecto que sale (dry/wet)
     params.push_back (std::make_unique<juce::AudioParameterFloat>(
         "mix", "Mix",
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.0001f),
+        1.0f));
+
+    // GRASA (0..1) = control del preset (bipolar alrededor de 0.5)
+    params.push_back (std::make_unique<juce::AudioParameterFloat>(
+        "grasa", "Grasa",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.0001f),
         0.5f));
 
-    // ✅ Selector de preset (se controla con botones en el editor)
+    // Selector de preset (se controla con botones en el editor)
     juce::StringArray preampChoices;
     for (const auto& it : PresetRegistry::items)
         preampChoices.add (it.displayName);
@@ -41,6 +47,7 @@ YourPluginAudioProcessor::YourPluginAudioProcessor()
     , apvts (*this, nullptr, "PARAMS", makeLayout())
 {
     pMix    = apvts.getRawParameterValue ("mix");
+    pGrasa  = apvts.getRawParameterValue ("grasa");
     pPreamp = apvts.getRawParameterValue ("preamp");
 }
 
@@ -337,7 +344,9 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
     // knobs (por bloque)
     plugin::Knobs knobs;
-    knobs.mix01 = loadOr (pMix, 0.5f);
+    knobs.grasa01 = loadOr (pGrasa, 0.5f);
+
+    const float mixWet = loadOr (pMix, 1.0f);
 
     int desiredPreset = 0;
     if (!PresetRegistry::items.empty())
@@ -401,7 +410,7 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
             outL[i] = gA * oL[i] + gB * nL[i];
             if (wetCh > 1 && outR != nullptr && oR != nullptr && nR != nullptr)
-                outR[i] = gA * oR[i] + gB * nR[i];
+                outR[i] = gA * oR[i] + gB * nR[i] + 0.0f;
         }
 
         xfadePosSamples += numSamples;
@@ -409,15 +418,22 @@ void YourPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             commitTransition (wetCh);
     }
 
-    // ✅ output = 100% procesado (sin dry/wet)
+    // Output: dry/wet usando MIX
     auto* outL = buffer.getWritePointer (0);
     auto* outR = (numCh > 1) ? buffer.getWritePointer (1) : nullptr;
 
     for (int i = 0; i < numSamples; ++i)
     {
-        outL[i] = wetL[i];
+        const float dryL = inL[i];
+        const float wetOutL = wetL[i];
+        outL[i] = plugin::equalPowerMix (dryL, wetOutL, mixWet);
+
         if (outR != nullptr)
-            outR[i] = (wetR != nullptr) ? wetR[i] : wetL[i];
+        {
+            const float dryR = (inR != nullptr) ? inR[i] : inL[i];
+            const float wetOutR = (wetR != nullptr) ? wetR[i] : wetL[i];
+            outR[i] = plugin::equalPowerMix (dryR, wetOutR, mixWet);
+        }
     }
 }
 
