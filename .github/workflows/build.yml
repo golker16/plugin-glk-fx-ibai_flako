@@ -22,23 +22,9 @@ jobs:
         shell: pwsh
         run: |
           Write-Host "Contenido de assets:"
-          if (Test-Path ".\assets") {
-            Get-ChildItem -Path ".\assets" -Force | Format-Table -AutoSize
-          } else {
-            Write-Error "No existe la carpeta assets/"
-            exit 1
-          }
+          Get-ChildItem -Path ".\assets" -Force | Format-Table -AutoSize
 
-      # Cache del FetchContent (JUCE se descarga en build/_deps)
-      - name: Cache CMake FetchContent (_deps)
-        uses: actions/cache@v4
-        with:
-          path: build/_deps
-          key: ${{ runner.os }}-deps-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-deps-
-
-      - name: Configure (CMake, VS2022 x64)
+      - name: Configure (CMake, VS2022 x64 Release)
         run: >
           cmake -S . -B build
           -G "Visual Studio 17 2022"
@@ -52,9 +38,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
+          # Encuentra carpetas *.vst3 generadas
           $vst3Dirs = Get-ChildItem -Path build -Recurse -Directory -Filter "*.vst3"
+
           if (-not $vst3Dirs -or $vst3Dirs.Count -eq 0) {
-            Write-Error "No se encontró ningún bundle .vst3 dentro de build/."
+            Write-Error "No se encontró ningún bundle .vst3 dentro de build/. Revisa la ruta de artefacts."
             exit 1
           }
 
@@ -64,9 +52,10 @@ jobs:
 
             Copy-Item -Recurse -Force $p.FullName $dest
 
+            # moduleinfo.json debe vivir en: <Plugin>.vst3/Contents/Resources/moduleinfo.json
             $mi = Join-Path $dest "Contents/Resources/moduleinfo.json"
             if (-not (Test-Path $mi)) {
-              Write-Error "Falta moduleinfo.json en: $mi"
+              Write-Error "Falta moduleinfo.json en: $mi  (FL Studio 2025 puede no verificar/detectar el plugin sin esto)"
               exit 1
             }
 
@@ -74,6 +63,7 @@ jobs:
             Write-Host "OK: moduleinfo.json -> $mi"
           }
 
+          # Zip del/los bundles .vst3
           $zipPath = "dist/PluginSaturador1-vst3-windows.zip"
           if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
