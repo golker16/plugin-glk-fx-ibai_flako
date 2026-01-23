@@ -38,14 +38,11 @@ namespace plugin
 // (A) ✅ Knobs: estructura para pasar controles a los presets
 struct Knobs
 {
-    // Tone 1: carácter (izquierda = agresivo, derecha = suavecito) 0..1
-    float tone1_01 = 0.5f;
-
-    // Tone 2: color (izquierda = dark, derecha = bright) 0..1
-    float tone2_01 = 0.5f;
-
-    // Mix: 0..1
-    float mix01   = 1.0f;
+    // ✅ ÚNICO control expuesto a presets (bipolar alrededor de 0.5)
+    // - 0.5  = neutro
+    // - <0.5 = "lado izquierdo"
+    // - >0.5 = "lado derecho"
+    float mix01 = 0.5f;
 };
 
 //==============================================================================
