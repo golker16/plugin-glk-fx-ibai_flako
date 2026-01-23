@@ -587,7 +587,13 @@ private:
 };
 
 //------------------------------------------------------------------------------
-// ✅ REEMPLAZO PEDIDO: 2 knobs (GRASA + MIX) + 2 sheets + 2 botones + fix preamp
+// ✅ IMPLEMENTACIÓN PEDIDA:
+// - 2 knobs (GRASA + MIX)
+// - Botones cambian preset
+// - SOLO 1 sheet visible (GRASA)
+// - El sheet SIEMPRE es ibai.png
+// - El sheet hace "snap" a extremos (0 / 1) cuando GRASA está cerca del borde
+// - Por defecto focus en knob GRASA
 class MinimalEditor final : public juce::AudioProcessorEditor,
                             private juce::Timer
 {
@@ -608,7 +614,7 @@ public:
 
         setLookAndFeel (&knobLNF);
 
-        // --- GRASA (control del preset, bipolar)
+        // --- GRASA (control del efecto/preset, bipolar)
         grasaKnob.slider.setLookAndFeel (&knobLNF);
         grasaKnob.slider.getProperties().set ("bipolar", true);
         grasaKnob.slider.getProperties().set ("bipolarFillLeft",  (int) juce::Colour::fromString ("FF6763FD").getARGB());
@@ -629,10 +635,15 @@ public:
         mixKnob.slider.setDoubleClickReturnValue (true, 1.0);
 
         addAndMakeVisible (header);
+
+        // ✅ SOLO 1 sheet (GRASA)
         addAndMakeVisible (grasaSprite);
-        addAndMakeVisible (mixSprite);
+
         addAndMakeVisible (grasaKnob);
         addAndMakeVisible (mixKnob);
+
+        // ✅ Focus por defecto en GRASA
+        grasaKnob.slider.grabKeyboardFocus();
 
        #if PLUGIN_HAS_ASSETS
         {
@@ -658,7 +669,7 @@ public:
         // Pointers a params
         preampParam = processor.apvts.getParameter ("preamp");
         pGrasaAtom  = processor.apvts.getRawParameterValue ("grasa");
-        pMixAtom    = processor.apvts.getRawParameterValue ("mix");
+        // ✅ pMixAtom ELIMINADO (no hay sheet de MIX)
 
         vaqueroBtn.onClick = [this]
         {
@@ -675,9 +686,8 @@ public:
         grasaAtt = std::make_unique<SliderAttachment> (processor.apvts, "grasa", grasaKnob.slider);
         mixAtt   = std::make_unique<SliderAttachment> (processor.apvts, "mix",   mixKnob.slider);
 
-        // Cargar sheets según preset actual
-        lastPresetIdx = getPreampIndex();
-        loadSheetsForPreset (lastPresetIdx);
+        // ✅ Siempre cargar SOLO ibai.png (no depende del preset)
+        loadSheetsForPreset (0);
 
         syncButtonsFromParam();
         syncSheetsFromParams();
@@ -723,13 +733,19 @@ public:
         header.setBounds (area.removeFromTop (headerH).reduced (6, 6));
         area.removeFromTop (10);
 
-        // 2 columnas: GRASA y MIX
-        auto row = area.removeFromTop (area.getHeight() - 44); // deja sitio para botones
-        auto left  = row.removeFromLeft (row.getWidth() / 2).reduced (6, 0);
-        auto right = row.reduced (6, 0);
+        // ✅ Sheet único (GRASA)
+        const int spriteH = juce::jmin (area.getWidth(), 200);
+        grasaSprite.setBounds (area.removeFromTop (spriteH).reduced (6, 0));
+        area.removeFromTop (10);
 
-        layoutColumn (left,  grasaSprite, grasaKnob);
-        layoutColumn (right, mixSprite,   mixKnob);
+        // ✅ Fila de 2 knobs (GRASA + MIX)
+        auto knobRow = area.removeFromTop (area.getHeight() - 44); // deja sitio para botones
+        auto left  = knobRow.removeFromLeft (knobRow.getWidth() / 2).reduced (6, 0);
+        auto right = knobRow.reduced (6, 0);
+
+        const int knobH = juce::jmin (left.getHeight(), 160);
+        grasaKnob.setBounds (left.removeFromTop (knobH));
+        mixKnob.setBounds   (right.removeFromTop (knobH));
 
         area.removeFromTop (10);
 
@@ -749,15 +765,10 @@ private:
 
     void timerCallback() override
     {
+        // ✅ Botones siguen al parámetro
         syncButtonsFromParam();
 
-        const int idx = getPreampIndex();
-        if (idx != lastPresetIdx)
-        {
-            lastPresetIdx = idx;
-            loadSheetsForPreset (idx);
-        }
-
+        // ✅ NO recargar sheet al cambiar preset (botones solo cambian preset)
         syncSheetsFromParams();
     }
 
@@ -818,83 +829,32 @@ private:
         return 1;
     }
 
-    static bool tryLoadSheet (const juce::StringArray& candidates, juce::Image& out)
+    // ✅ SIEMPRE ibai.png, no depende del preset
+    void loadSheetsForPreset (int /*presetIdx*/)
     {
        #if PLUGIN_HAS_ASSETS
-        for (auto c : candidates)
-            if (plugin::ui::loadImageFromBinaryDataByFilename (c, out))
-                return true;
-       #endif
-        return false;
-    }
+        juce::Image img;
+        if (! plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", img))
+            return;
 
-    void loadSheetsForPreset (int presetIdx)
-    {
-       #if PLUGIN_HAS_ASSETS
-        juce::Image gImg, mImg;
-
-        // GRASA sheet (por preset)
-        juce::StringArray grasaCands;
-        if (presetIdx == 0) // Vaquero
-        {
-            grasaCands.add ("ibai.png");
-            grasaCands.add ("vaquero.png");
-            grasaCands.add ("vaquero_sheet.png");
-        }
-        else // Mago
-        {
-            grasaCands.add ("mago.png");
-            grasaCands.add ("mago_sheet.png");
-            grasaCands.add ("ibai_mago.png");
-            grasaCands.add ("ibai.png");
-        }
-
-        if (! tryLoadSheet (grasaCands, gImg))
-            plugin::ui::loadImageFromBinaryDataByFilename ("ibai.png", gImg);
-
-        // MIX sheet (si existe). Si no, reutiliza el de GRASA.
-        juce::StringArray mixCands;
-        mixCands.add ("mix.png");
-        mixCands.add ("mix_sheet.png");
-
-        if (! tryLoadSheet (mixCands, mImg))
-            mImg = gImg;
-
-        if (gImg.isValid())
-        {
-            const int frames = inferVerticalFrames (gImg);
-            grasaSprite.setSpriteSheet (gImg, frames, 1, frames);
-        }
-
-        if (mImg.isValid())
-        {
-            const int frames = inferVerticalFrames (mImg);
-            mixSprite.setSpriteSheet (mImg, frames, 1, frames);
-        }
-       #else
-        juce::ignoreUnused (presetIdx);
+        const int frames = inferVerticalFrames (img);
+        grasaSprite.setSpriteSheet (img, frames, 1, frames);
        #endif
     }
 
+    // ✅ Solo grasaSprite + snap a extremos
     void syncSheetsFromParams()
     {
         if (pGrasaAtom != nullptr)
-            grasaSprite.setValue01 (pGrasaAtom->load());
+        {
+            float v = pGrasaAtom->load(); // 0..1
 
-        if (pMixAtom != nullptr)
-            mixSprite.setValue01 (pMixAtom->load());
-    }
+            // snap a extremos
+            if (v <= 0.03f) v = 0.0f;
+            else if (v >= 0.97f) v = 1.0f;
 
-    static void layoutColumn (juce::Rectangle<int> col, SpriteSlicer& sprite, plugin::ui::LabeledKnob& knob)
-    {
-        const int spriteH = juce::jmin (col.getWidth(), 200);
-        auto top = col.removeFromTop (spriteH);
-        sprite.setBounds (top);
-
-        col.removeFromTop (8);
-
-        const int knobH = juce::jmin (col.getHeight(), 160);
-        knob.setBounds (col.removeFromTop (knobH));
+            grasaSprite.setValue01 (v);
+        }
     }
 
 private:
@@ -907,9 +867,8 @@ private:
 
     AnimatedHeader header;
 
-    // Sheets
+    // ✅ SOLO 1 sheet
     SpriteSlicer grasaSprite;
-    SpriteSlicer mixSprite;
 
     // Knobs
     plugin::ui::LabeledKnob grasaKnob;
@@ -922,9 +881,7 @@ private:
     // Params
     juce::RangedAudioParameter* preampParam = nullptr;
     const std::atomic<float>* pGrasaAtom = nullptr;
-    const std::atomic<float>* pMixAtom   = nullptr;
-
-    int lastPresetIdx = -1;
+    // ✅ pMixAtom eliminado
 
     std::unique_ptr<SliderAttachment> grasaAtt;
     std::unique_ptr<SliderAttachment> mixAtt;
@@ -940,7 +897,6 @@ juce::AudioProcessorEditor* YourPluginAudioProcessor::createEditor()
 {
     return new MinimalEditor (*this);
 }
-
 
 
 
