@@ -154,8 +154,9 @@ private:
     void commitTransition (int wetCh);
 
 private:
-    std::atomic<float>* pMix    = nullptr; // "mix"
-    std::atomic<float>* pPreamp = nullptr; // "preamp"
+    std::atomic<float>* pMix    = nullptr; // "mix"   (dry/wet)
+    std::atomic<float>* pGrasa  = nullptr; // "grasa" (control preset)
+    std::atomic<float>* pPreamp = nullptr; // "preamp" (selector preset)
 
     double sr = 48000.0;
     int maxBlockSizePrepared = 0;
